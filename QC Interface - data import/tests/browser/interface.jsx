@@ -1,0 +1,146 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+
+const root = createRoot(document.querySelector('main'));
+const fixture = (window.fixture = {
+  configured: false,
+  dark: false,
+  height: 'short',
+  last: true,
+  count: 2000,
+  expand: null,
+  writeAllowed: true,
+  reject: false,
+  writes: [],
+  delay: 100,
+  renders: 0,
+});
+const choiceList = [
+  {id: 'one', name: 'One'},
+  {id: 'two', name: 'Two'},
+];
+const types = [
+  'SINGLE_LINE_TEXT',
+  'FORMULA',
+  'MULTILINE_TEXT',
+  'NUMBER',
+  'CURRENCY',
+  'PERCENT',
+  'DATE',
+  'CHECKBOX',
+  'SINGLE_SELECT',
+  'MULTIPLE_SELECTS',
+  'MULTIPLE_RECORD_LINKS',
+  'MULTIPLE_COLLABORATORS',
+  'MULTIPLE_ATTACHMENTS',
+  'MULTIPLE_LOOKUP_VALUES',
+  'ROLLUP',
+  'SINGLE_COLLABORATOR',
+];
+const fields = Array.from({length: 50}, (_, i) => {
+  const type = types[i] ?? types[0];
+  return {
+    id: 'f' + i,
+    name: 'Field ' + (i + 1),
+    type,
+    isComputed: ['FORMULA', 'ROLLUP', 'MULTIPLE_LOOKUP_VALUES'].includes(type),
+    config: {type, options: {choices: choiceList}},
+    isDeleted: false,
+  };
+});
+const fieldMap = new Map(fields.map((f) => [f.id, f]));
+const mutations = new Map();
+function read(index, id) {
+  const key = index + '/' + id;
+  if (mutations.has(key)) return mutations.get(key);
+  if (id === 'v1')
+    return index === 0 && !mutations.has('0/f0') ? '⚠️ [Field 1] Missing cost\n[Unmapped] Follow up' : null;
+  if (id === 'v2')
+    return index === 0 && !mutations.has('0/f0')
+      ? [{linkedRecordId: 'sample', value: '⚠ [Field 1] Missing cost'}]
+      : [];
+  if (id === 'v3') return index % 100 === 0 ? '⚠ [Field 4] Check amount' : null;
+  switch (id) {
+    case 'f1':
+      return index === 0 ? '#ERROR' : 'OK';
+    case 'f3':
+    case 'f4':
+      return index;
+    case 'f5':
+      return index / 100;
+    case 'f6':
+      return index % 2 ? '2026-03-01' : '2026-02-01';
+    case 'f7':
+      return index % 2 === 0;
+    case 'f8':
+      return choiceList[index % 2];
+    case 'f9':
+      return choiceList;
+    case 'f10':
+      return [{id: 'link', name: 'Linked ' + (index % 4)}];
+    default:
+      return 'r' + index + ' ' + fieldMap.get(id)?.name;
+  }
+}
+function display(v) {
+  if (v == null) return '';
+  if (Array.isArray(v)) return v.map(display).join(', ');
+  return typeof v === 'object' ? (v.name ?? display(v.value)) : String(v);
+}
+const records = Array.from({length: 2000}, (_, i) => ({
+  id: 'r' + i,
+  getCellValue: (id) => read(i, typeof id === 'string' ? id : id.id),
+  getCellValueAsString: (id) => display(read(i, typeof id === 'string' ? id : id.id)),
+}));
+const table = {
+  id: 'copy',
+  name: 'Cost Items',
+  primaryField: fields[0],
+  hasPermissionToExpandRecords: () => true,
+  hasPermissionToUpdateRecord: () => fixture.writeAllowed,
+  async updateRecordAsync(record, patch) {
+    fixture.writes.push({id: record.id, patch});
+    await new Promise((resolve) => setTimeout(resolve, fixture.delay));
+    if (fixture.reject) throw new Error('Sample save rejected');
+    const [[id, value]] = Object.entries(patch);
+    const resolve = (v) =>
+      v && typeof v === 'object' && 'id' in v ? choiceList.find((c) => c.id === v.id) : v;
+    mutations.set(record.id.slice(1) + '/' + id, Array.isArray(value) ? value.map(resolve) : resolve(value));
+    window.refresh();
+  },
+};
+const sources = ['Cost validation', 'Event validation', 'Portfolio validation'].map((name, i) => ({
+  id: 'v' + (i + 1),
+  name,
+}));
+export function initializeBlock({interface: app}) {
+  window.refresh = () => root.render(app());
+  window.refresh();
+}
+export function useDefineCustomProperties(callback) {
+  function define({key}) {
+    if (key === 'sourceTable') return fixture.configured ? table : null;
+    if (key === 'rowHeight') return fixture.height;
+    if (key.startsWith('col') && (key !== 'col50' || fixture.last)) return fields[Number(key.slice(3)) - 1];
+    if (key.startsWith('val')) return sources[Number(key.slice(3)) - 1] ?? null;
+    return null;
+  }
+  return {value: callback({}, define), errorState: null};
+}
+export function useRecords(_table, {fields}) {
+  fixture.loaded = fields.length;
+  return records.slice(0, fixture.count);
+}
+export function useWatchable() {}
+export const colors = {RED: '#cc2525', RED_DARK_1: '#8a2828', RED_LIGHT_2: '#ffdddd'};
+export const colorUtils = {getHexForColor: (value) => value};
+export function useColorScheme() {
+  return {colorScheme: fixture.dark ? 'dark' : 'light'};
+}
+export function expandRecord(r) {
+  fixture.expand = r.id;
+}
+export function CellRenderer({record, field}) {
+  fixture.renders++;
+  return <span>{record.getCellValueAsString(field)}</span>;
+}

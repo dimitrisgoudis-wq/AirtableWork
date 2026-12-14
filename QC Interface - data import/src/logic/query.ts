@@ -1,0 +1,182 @@
+export type Kind = 'text' | 'number' | 'date' | 'select' | 'checkbox' | 'link';
+export type QueryField = {id: string; kind: Kind; percent?: boolean};
+export type DataRow = {
+  id: string;
+  getCellValue(id: string): unknown;
+  getCellValueAsString(id: string): string;
+};
+export type Rule = {id: string; field: string; op: string; value: string[]};
+export type Order = {field: string; desc: boolean};
+export const operators: Record<Kind, string[]> = {
+  text: ['contains', 'does not contain', 'is', 'is not', 'is empty', 'is not empty'],
+  number: ['=', '≠', '<', '≤', '>', '≥', 'is empty', 'is not empty'],
+  date: ['is', 'is before', 'is after', 'is empty', 'is not empty'],
+  select: ['is', 'is not', 'is any of', 'is empty'],
+  checkbox: ['is checked', 'is not checked'],
+  link: ['contains', 'is empty', 'is not empty'],
+};
+
+const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+const lower = (value: string) => value.toLocaleLowerCase();
+function empty(value: unknown) {
+  return value == null || value === '' || (Array.isArray(value) && !value.length);
+}
+function choiceNames(raw: unknown): string[] {
+  return (Array.isArray(raw) ? raw : [raw]).flatMap((value) =>
+    value && typeof value === 'object' && 'name' in value
+      ? [String(value.name)]
+      : typeof value === 'string'
+        ? [value]
+        : [],
+  );
+}
+function matches(row: DataRow, field: QueryField, rule: Rule) {
+  const raw = row.getCellValue(field.id);
+  if (rule.op === 'is empty') return empty(raw);
+  if (rule.op === 'is not empty') return !empty(raw);
+  if (field.kind === 'checkbox') return (raw === true) === (rule.op === 'is checked');
+  const operand = rule.value[0] ?? '';
+  if (field.kind === 'select') {
+    const choices = choiceNames(raw);
+    const match = rule.value.some((v) => choices.includes(v));
+    return rule.op === 'is not' ? !match : match;
+  }
+  if (field.kind === 'number') {
+    const value = Number(operand) / (field.percent ? 100 : 1);
+    if (typeof raw !== 'number' || !operand.trim() || !Number.isFinite(value)) return false;
+    switch (rule.op) {
+      case '=':
+        return raw === value;
+      case '≠':
+        return raw !== value;
+      case '<':
+        return raw < value;
+      case '≤':
+        return raw <= value;
+      case '>':
+        return raw > value;
+      case '≥':
+        return raw >= value;
+      default:
+        return false;
+    }
+  }
+  if (field.kind === 'date') {
+    if (typeof raw !== 'string' || !operand) return false;
+    const day = raw.slice(0, 10);
+    return rule.op === 'is' ? day === operand : rule.op === 'is before' ? day < operand : day > operand;
+  }
+  const text = lower(row.getCellValueAsString(field.id));
+  const term = lower(operand);
+  switch (rule.op) {
+    case 'contains':
+      return text.includes(term);
+    case 'does not contain':
+      return !text.includes(term);
+    case 'is':
+      return text === term;
+    case 'is not':
+      return text !== term;
+    default:
+      return false;
+  }
+}
+
+export function applyFilters<T extends DataRow>(
+  rows: T[],
+  fields: Map<string, QueryField>,
+  rules: Rule[],
+  mode: 'AND' | 'OR',
+) {
+  const active = rules.flatMap((rule) => {
+    const field = fields.get(rule.field);
+    return field && operators[field.kind].includes(rule.op) ? [{rule, field}] : [];
+  });
+  if (!active.length) return rows;
+  return rows.filter((row) =>
+    mode === 'AND'
+      ? active.every(({rule, field}) => matches(row, field, rule))
+      : active.some(({rule, field}) => matches(row, field, rule)),
+  );
+}
+
+export function sortRecords<T extends DataRow>(rows: T[], orders: Order[]): T[] {
+  if (!orders.length) return rows;
+  return [...rows].sort((a, b) => {
+    for (const {field, desc} of orders) {
+      const left = a.getCellValue(field),
+        right = b.getCellValue(field);
+      if (empty(left) !== empty(right)) return empty(left) ? 1 : -1;
+      if (empty(left)) continue;
+      const diff =
+        typeof left === 'number' && typeof right === 'number'
+          ? left - right
+          : typeof left === 'string' && typeof right === 'string'
+            ? collator.compare(left, right)
+            : collator.compare(a.getCellValueAsString(field), b.getCellValueAsString(field));
+      if (diff) return desc ? -diff : diff;
+    }
+    return 0;
+  });
+}
+
+export type Group<T> = {
+  key: string;
+  field: string;
+  label: string;
+  depth: number;
+  sample: T;
+  count: number;
+  issues: number;
+};
+export type ViewRow<T> = {record: T; number: number} | {group: Group<T>};
+export function groupRecords<T extends DataRow>(
+  rows: T[],
+  levels: Order[],
+  hasIssue: (row: T) => boolean,
+  collapsed: Set<string>,
+) {
+  const visible: ViewRow<T>[] = [];
+  const keys: string[] = [];
+  let number = 0;
+  function collect(items: T[], depth: number, path: string[], hidden: boolean) {
+    if (depth >= levels.length) {
+      for (const record of items) {
+        number++;
+        if (!hidden) visible.push({record, number});
+      }
+      return;
+    }
+    const {field, desc} = levels[depth];
+    const buckets = new Map<string, T[]>();
+    for (const row of items) {
+      const value = row.getCellValueAsString(field);
+      const bucket = buckets.get(value);
+      if (bucket) bucket.push(row);
+      else buckets.set(value, [row]);
+    }
+    const sorted = [...buckets].sort(([a], [b]) =>
+      !a || !b ? Number(!a) - Number(!b) : (desc ? -1 : 1) * collator.compare(a, b),
+    );
+    for (const [label, members] of sorted) {
+      const next = [...path, field, label],
+        key = JSON.stringify(next);
+      keys.push(key);
+      if (!hidden)
+        visible.push({
+          group: {
+            key,
+            field,
+            label,
+            depth,
+            sample: members[0],
+            count: members.length,
+            issues: members.filter(hasIssue).length,
+          },
+        });
+      collect(members, depth + 1, next, hidden || collapsed.has(key));
+    }
+  }
+  collect(rows, 0, [], false);
+  return {visible, keys};
+}

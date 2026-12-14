@@ -1,0 +1,255 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {existsSync} from 'node:fs';
+import path from 'node:path';
+import {build} from 'esbuild';
+import {chromium} from 'playwright-core';
+
+const base = path.resolve('tests/browser');
+const bundle = await build({
+  entryPoints: ['src/ui/grid-entry.tsx'],
+  bundle: true,
+  write: false,
+  outfile: 'app.js',
+  alias: {
+    '@airtable/blocks/interface/ui': path.join(base, 'interface.jsx'),
+    '@airtable/blocks/interface/models': path.join(base, 'models.js'),
+  },
+});
+const html =
+  '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><main></main><script src="/app.js"></script>';
+const server = createServer((req, res) => {
+  const asset = bundle.outputFiles.find((f) => '/' + path.basename(f.path) === req.url);
+  res.setHeader(
+    'content-type',
+    asset ? (req.url.endsWith('.css') ? 'text/css' : 'text/javascript') : 'text/html',
+  );
+  res.end(asset ? asset.contents : html);
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+let browser;
+try {
+  browser = await chromium.launch({
+    executablePath:
+      process.env.CHROME_PATH ||
+      (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : chromium.executablePath()),
+    headless: true,
+    args: ['--disable-dev-shm-usage'],
+  });
+  const page = await browser.newPage({viewport: {width: 1080, height: 720}});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const button = (name) => page.getByRole('button', {name, exact: true});
+  const cell = (row, col) =>
+    page.locator('[role="gridcell"][data-record="r' + row + '"][data-field="f' + col + '"]');
+  const dialog = (name) => page.getByRole('dialog', {name, exact: true});
+  const visible = (selector) => selector.waitFor({state: 'visible'});
+  const close = () => page.keyboard.press('Escape');
+  const configure = (patch) =>
+    page.evaluate((p) => {
+      Object.assign(window.fixture, p);
+      window.refresh();
+    }, patch);
+  const timing = () => page.evaluate(() => performance.now() - window.started);
+  await visible(page.getByText('Choose the Cost Items table and map columns in the properties panel.'));
+  await page.evaluate(() => {
+    window.started = performance.now();
+    window.fixture.configured = true;
+    window.refresh();
+  });
+  await visible(cell(0, 0));
+  const firstMs = await timing();
+  const liveCells = await page.getByRole('gridcell').count();
+  assert(liveCells < 400);
+  assert.equal(await page.evaluate(() => fixture.loaded), 53);
+  await cell(0, 0).hover();
+  await visible(page.getByRole('tooltip'));
+  assert.match(
+    await page.getByRole('tooltip').innerText(),
+    /Missing cost.*\nfrom Cost validation, Event validation/s,
+  );
+  await page.getByRole('img', {name: 'Row issues'}).first().focus();
+  await visible(page.getByRole('tooltip').getByText('[Unmapped] Follow up', {exact: false}));
+  await page.getByLabel('Validation diagnostics').click();
+  await visible(page.getByText('Unmatched validation tags'));
+  await page.getByLabel('Validation diagnostics').click();
+  await button('20 rows with issues').click();
+  assert.equal(await page.locator('.qc-count').innerText(), '20 records');
+  await button('20 rows with issues').click();
+
+  await button('Search').click();
+  await page.getByLabel('Search visible columns').fill('r1999 field 1');
+  await page.waitForFunction(() => document.querySelector('.qc-count').textContent === '1 record');
+  await page.getByLabel('Search visible columns').fill('impossible phrase');
+  await visible(button('Clear filters'));
+  await button('Clear filters').click();
+  await button('Filter').click();
+  await button('Add condition').click();
+  await page.getByLabel('Filter field', {exact: true}).selectOption('f3');
+  await page.getByLabel('Filter operator').selectOption('≥');
+  await page.getByLabel('Filter value').fill('1999');
+  await visible(cell(1999, 0));
+  await button('Remove condition').click();
+  await close();
+  await button('Sort').click();
+  await button('Add sort').click();
+  await page.getByLabel('Sort field 1').selectOption('f3');
+  await page.getByLabel('Sort order 1').selectOption('true');
+  await visible(cell(1999, 0));
+  await button('Remove Sort 1').click();
+  await close();
+  await button('Group').click();
+  await button('Add group').click();
+  await page.getByLabel('Group field 1').selectOption('f8');
+  await button('Add group').click();
+  await page.getByLabel('Group field 2').selectOption('f10');
+  await button('Collapse all').click();
+  assert.equal(await page.locator('.qc-data').count(), 0);
+  await button('Expand all').click();
+  assert((await page.locator('.qc-data').count()) > 0);
+  await button('Remove Group 2').click();
+  await button('Remove Group 1').click();
+  await close();
+
+  const widthGrip = page.getByRole('separator', {name: 'Resize Field 1', exact: true});
+  await widthGrip.focus();
+  await widthGrip.press('ArrowRight');
+  assert.equal(await widthGrip.getAttribute('aria-valuenow'), '210');
+  const vp = page.locator('.qc-viewport');
+  // Sample visible row coverage after normal scroll increments.
+  for (let step = 1; step <= 20; step++) {
+    const covered = await vp.evaluate(async (el, step) => {
+      el.scrollTop = step * 64;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rows = el.querySelectorAll('.qc-data');
+      const rect = el.getBoundingClientRect();
+      return (
+        rows.length &&
+        rows[0].getBoundingClientRect().top <= rect.top + 32 &&
+        rows[rows.length - 1].getBoundingClientRect().bottom >= rect.bottom
+      );
+    }, step);
+    assert(covered);
+  }
+  await vp.evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight));
+  await visible(cell(1999, 49));
+  assert.equal(Math.round((await cell(1999, 0).boundingBox()).x), 48);
+  await cell(1999, 49).focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => document.activeElement?.dataset.field === 'f48');
+  await vp.evaluate((el) => el.scrollTo(0, 0));
+  await visible(cell(0, 0));
+
+  // Measure event-to-paint in the page, excluding automation round trips.
+  async function measure(action) {
+    return page.evaluate(async (action) => {
+      const started = performance.now();
+      if (action === 'filter') document.querySelector('button[title="Issues only"]').click();
+      else {
+        const select = document.querySelector('[aria-label="Group field 1"]');
+        select.value = 'f8';
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return performance.now() - started;
+    }, action);
+  }
+  const filterMs = await measure('filter');
+  await button('20 rows with issues').click();
+  await button('Group').click();
+  await button('Add group').click();
+  const groupMs = await measure('group');
+  await button('Remove Group 1').click();
+  await close();
+
+  async function reveal(index) {
+    for (let i = 0; i < 60 && !(await cell(0, index).count()); i++) {
+      await vp.evaluate((el) => (el.scrollLeft += 250));
+      await page.waitForTimeout(20);
+    }
+    await cell(0, index).scrollIntoViewIfNeeded();
+  }
+  async function edit(index, input, expected) {
+    await reveal(index);
+    await cell(0, index).dblclick();
+    const editor = page.getByLabel('Edit Field ' + (index + 1), {exact: true});
+    if (typeof input === 'boolean') await editor.setChecked(input);
+    else if (Array.isArray(input)) await editor.selectOption(input);
+    else await editor.fill(input);
+    await editor.press('Enter');
+    await page.waitForFunction(
+      ({index}) => fixture.writes.at(-1)?.patch && 'f' + index in fixture.writes.at(-1).patch,
+      {index},
+    );
+    assert.deepEqual(await page.evaluate(() => fixture.writes.at(-1)), {
+      id: 'r0',
+      patch: {['f' + index]: expected},
+    });
+    await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  }
+  await cell(0, 0).focus();
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => document.activeElement?.dataset.field === 'f1');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForFunction(() => document.activeElement?.dataset.field === 'f0');
+  await cell(0, 0).press('Enter');
+  const rendersBeforeTyping = await page.evaluate(() => fixture.renders);
+  await page.getByLabel('Edit Field 1', {exact: true}).fill('cancel');
+  assert.equal(await page.evaluate(() => fixture.renders), rendersBeforeTyping);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => fixture.writes.length), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.field), 'f0');
+  await edit(0, 'Corrected', 'Corrected');
+  await page.waitForFunction(() => !document.querySelector('[data-record="r0"][data-issue="f0"]'));
+  assert.equal(await page.getByLabel('Validation diagnostics').count(), 0);
+  await edit(2, 'First\nSecond', 'First\nSecond');
+  await edit(3, '250', 250);
+  await edit(4, '99.5', 99.5);
+  await edit(5, '12.5', 0.125);
+  await edit(6, '2026-04-04', '2026-04-04');
+  await edit(7, false, false);
+  await edit(8, ['two'], {id: 'two'});
+  await edit(9, ['two'], [{id: 'two'}]);
+  await reveal(10);
+  await cell(0, 10).dblclick();
+  assert.equal(await page.evaluate(() => fixture.expand), 'r0');
+  await vp.evaluate((el) => el.scrollTo(0, 0));
+  await visible(cell(0, 1));
+  await cell(0, 1).dblclick();
+  await visible(page.getByRole('alert').getByText('This cell is read-only.', {exact: false}));
+  for (const index of [13, 14]) {
+    await reveal(index);
+    await cell(0, index).dblclick();
+    assert.equal(await page.locator('.qc-editor').count(), 0);
+  }
+  await vp.evaluate((el) => el.scrollTo(0, 0));
+  await configure({writeAllowed: false});
+  await cell(0, 0).dblclick();
+  assert.equal(await page.locator('.qc-editor').count(), 0);
+  await configure({writeAllowed: true, reject: true, delay: 400});
+  await cell(0, 0).dblclick();
+  await page.getByLabel('Edit Field 1', {exact: true}).fill('Transient');
+  await page.keyboard.press('Enter');
+  await visible(cell(0, 0).getByText('Transient'));
+  await visible(page.getByRole('alert').getByText('Sample save rejected', {exact: false}));
+  assert.equal(await cell(0, 0).innerText(), 'Corrected');
+  await configure({last: false, dark: true});
+  await page.waitForFunction(() => document.querySelector('[role=grid]').ariaColCount === '50');
+  assert.equal(await page.locator('.qc-grid').getAttribute('data-theme'), 'dark');
+  await configure({last: true});
+  await button('Row height').click();
+  await dialog('Row height').getByLabel('Row height').selectOption('tall');
+  assert.equal(Math.round((await cell(0, 0).boundingBox()).height), 88);
+  await close();
+  await configure({count: 0});
+  await visible(page.getByText('No records in this table.'));
+  assert.deepEqual(errors, []);
+  console.info(
+    JSON.stringify({fixture: '2000 x 50', firstMs, filterMs, groupMs, liveCells, checks: 'passed'}),
+  );
+} finally {
+  await browser?.close();
+  await new Promise((resolve) => server.close(resolve));
+}

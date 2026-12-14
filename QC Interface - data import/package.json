@@ -1,0 +1,28 @@
+{
+  "name": "cost-items-validation-grid",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --max-warnings 0",
+    "build": "esbuild src/ui/grid-entry.tsx --bundle --platform=browser --outfile=dist/grid.js",
+    "test:browser": "node tests/browser/audit.mjs"
+  },
+  "dependencies": {
+    "@airtable/blocks": "3.0.1",
+    "lucide-react": "0.577.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "esbuild": "^0.25.0",
+    "eslint": "^9.36.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.46.0",
+    "vitest": "^4.0.0"
+  }
+}

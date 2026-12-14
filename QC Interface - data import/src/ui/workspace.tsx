@@ -1,0 +1,408 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  FieldType,
+  type Table,
+  type Field,
+  type Record as AirtableRecord,
+} from '@airtable/blocks/interface/models';
+import {Search, ListFilter, Layers, ArrowDownUp, Rows3, TriangleAlert, Plus, X} from 'lucide-react';
+import {applyFilters, groupRecords, operators, sortRecords, type Rule, type Order} from '../logic/query';
+import {pixelsPerRow, uniqueFields} from '../logic/grid';
+import {choices, kind, resultConfig} from './kind';
+import {Diagnostics, type Issues} from './issues';
+import {editSession} from './editing';
+import {Grid} from './grid';
+
+type Props = {
+  table: Table;
+  columns: Field[];
+  defaults: (Field | null)[];
+  height: string;
+  records: AirtableRecord[];
+  issues: Issues;
+};
+type Panel = 'Search' | 'Filter' | 'Group' | 'Sort' | 'Row height';
+const buttons = [
+  ['Search', Search],
+  ['Filter', ListFilter],
+  ['Group', Layers],
+  ['Sort', ArrowDownUp],
+] as const;
+
+function OrderControls({
+  fields,
+  orders,
+  change,
+  label,
+}: {
+  fields: Field[];
+  orders: Order[];
+  change: (value: Order[]) => void;
+  label: string;
+}) {
+  const available = fields.filter((f) => !orders.some((o) => o.field === f.id));
+  return (
+    <>
+      {orders.map((order, index) => (
+        <div className="qc-condition" key={index}>
+          <select
+            aria-label={label + ' field ' + (index + 1)}
+            value={order.field}
+            onChange={(e) => change(orders.map((o, i) => (i === index ? {...o, field: e.target.value} : o)))}
+          >
+            {fields
+              .filter((f) => f.id === order.field || available.includes(f))
+              .map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+          </select>
+          <select
+            aria-label={label + ' order ' + (index + 1)}
+            value={String(order.desc)}
+            onChange={(e) =>
+              change(orders.map((o, i) => (i === index ? {...o, desc: e.target.value === 'true'} : o)))
+            }
+          >
+            <option value="false">A → Z</option>
+            <option value="true">Z → A</option>
+          </select>
+          <button
+            aria-label={'Remove ' + label + ' ' + (index + 1)}
+            onClick={() => change(orders.filter((_, i) => i !== index))}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      ))}
+      {orders.length < 2 && available.length > 0 && (
+        <button onClick={() => change([...orders, {field: available[0].id, desc: false}])}>
+          <Plus size={14} />
+          Add {label.toLowerCase()}
+        </button>
+      )}
+    </>
+  );
+}
+
+function FilterControls({
+  fields,
+  rules,
+  change,
+  mode,
+  setMode,
+}: {
+  fields: Field[];
+  rules: Rule[];
+  change: (v: Rule[]) => void;
+  mode: 'AND' | 'OR';
+  setMode: (v: 'AND' | 'OR') => void;
+}) {
+  function patch(id: string, update: Partial<Rule>) {
+    change(rules.map((r) => (r.id === id ? {...r, ...update} : r)));
+  }
+  return (
+    <>
+      <label>
+        Match{' '}
+        <select value={mode} onChange={(e) => setMode(e.target.value === 'OR' ? 'OR' : 'AND')}>
+          <option value="AND">all conditions</option>
+          <option value="OR">any condition</option>
+        </select>
+      </label>
+      {rules.map((rule) => {
+        const field = fields.find((f) => f.id === rule.field);
+        if (!field) return null;
+        const type = kind(field);
+        return (
+          <div key={rule.id} className="qc-condition">
+            <select
+              aria-label="Filter field"
+              value={field.id}
+              onChange={(e) => {
+                const next = fields.find((f) => f.id === e.target.value)!;
+                patch(rule.id, {field: next.id, op: operators[kind(next)][0], value: []});
+              }}
+            >
+              {fields.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter operator"
+              value={rule.op}
+              onChange={(e) => patch(rule.id, {op: e.target.value, value: []})}
+            >
+              {operators[type].map((op) => (
+                <option key={op}>{op}</option>
+              ))}
+            </select>
+            {!rule.op.includes('empty') &&
+              type !== 'checkbox' &&
+              (type === 'select' ? (
+                <select
+                  aria-label="Filter value"
+                  multiple={rule.op === 'is any of'}
+                  value={rule.op === 'is any of' ? rule.value : (rule.value[0] ?? '')}
+                  onChange={(e) =>
+                    patch(rule.id, {value: Array.from(e.target.selectedOptions, (o) => o.value)})
+                  }
+                >
+                  {rule.op !== 'is any of' && (
+                    <option value="" disabled>
+                      Choose…
+                    </option>
+                  )}
+                  {choices(field).map((c) => (
+                    <option key={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  aria-label="Filter value"
+                  type={type === 'date' ? 'date' : type === 'number' ? 'number' : 'text'}
+                  value={rule.value[0] ?? ''}
+                  onChange={(e) => patch(rule.id, {value: [e.target.value]})}
+                />
+              ))}
+            <button
+              aria-label="Remove condition"
+              onClick={() => change(rules.filter((r) => r.id !== rule.id))}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        );
+      })}
+      <button
+        onClick={() =>
+          change([
+            ...rules,
+            {id: crypto.randomUUID(), field: fields[0].id, op: operators[kind(fields[0])][0], value: []},
+          ])
+        }
+      >
+        <Plus size={14} />
+        Add condition
+      </button>
+    </>
+  );
+}
+
+export function Workspace({table, columns, defaults, height, records, issues}: Props) {
+  const [session] = useState(editSession);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(''), 6000);
+    return () => clearTimeout(timer);
+  }, [error]);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !bar.current?.contains(event.target)) setPanel(null);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setPanel(null);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
+  const [search, setSearch] = useState(''),
+    [term, setTerm] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setTerm(search.trim().toLocaleLowerCase()), 200);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const [mode, setMode] = useState<'AND' | 'OR'>('AND'),
+    [rules, setRules] = useState<Rule[]>([]);
+  const [only, setOnly] = useState(false),
+    [heightOverride, setHeight] = useState<string | null>(null);
+  const [sort, setSort] = useState<Order[]>([]),
+    [customGroups, setGroups] = useState<Order[] | null>(null);
+  const [collapsed, setCollapsed] = useState(new Set<string>());
+  const groupFields = useMemo(() => uniqueFields([...columns, ...defaults]), [columns, defaults]);
+  const groups = useMemo(
+    () =>
+      (customGroups ?? uniqueFields(defaults).map((f) => ({field: f.id, desc: false}))).filter((o) =>
+        groupFields.some((f) => f.id === o.field),
+      ),
+    [customGroups, defaults, groupFields],
+  );
+  const specs = useMemo(
+    () =>
+      new Map(
+        columns.map((f) => [
+          f.id,
+          {id: f.id, kind: kind(f), percent: resultConfig(f).type === FieldType.PERCENT},
+        ]),
+      ),
+    [columns],
+  );
+  const activeRules = useMemo(() => rules.filter((r) => specs.has(r.field)), [rules, specs]);
+  const validSort = useMemo(() => sort.filter((o) => specs.has(o.field)), [sort, specs]);
+  const filtered = useMemo(() => {
+    const matching = applyFilters(records, specs, activeRules, mode).filter(
+      (r) =>
+        (!only || !!issues.byId.get(r.id)?.details.size) &&
+        (!term || columns.some((f) => r.getCellValueAsString(f.id).toLocaleLowerCase().includes(term))),
+    );
+    return sortRecords(matching, validSort);
+  }, [records, issues, specs, activeRules, mode, only, term, columns, validSort]);
+  const grouped = useMemo(
+    () => groupRecords(filtered, groups, (r) => !!issues.byId.get(r.id)?.details.size, collapsed),
+    [filtered, groups, issues, collapsed],
+  );
+  const effectiveHeight = heightOverride ?? height;
+  const counts = {
+    Filter: new Set(activeRules.map((r) => r.field)).size,
+    Group: groups.length,
+    Sort: validSort.length,
+    Search: term ? 1 : 0,
+  };
+  function clear() {
+    setRules([]);
+    setSearch('');
+    setTerm('');
+    setOnly(false);
+  }
+  function toggle(key: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+  return (
+    <>
+      <header className="qc-toolbar" ref={bar} aria-label="Grid controls">
+        {buttons.map(([label, Icon]) => (
+          <button
+            key={label}
+            aria-expanded={panel === label}
+            title={label}
+            className={counts[label] || panel === label ? 'qc-on' : ''}
+            onClick={() => setPanel(panel === label ? null : label)}
+          >
+            <Icon size={15} />
+            {label === 'Filter' && counts.Filter
+              ? 'Filtered by ' + counts.Filter + ' ' + (counts.Filter === 1 ? 'field' : 'fields')
+              : label +
+                (counts[label] && (label === 'Group' || label === 'Sort') ? ' (' + counts[label] + ')' : '')}
+          </button>
+        ))}
+        <button
+          title="Issues only"
+          aria-pressed={only}
+          className={only ? 'qc-on' : ''}
+          onClick={() => setOnly(!only)}
+        >
+          <TriangleAlert size={14} />
+          {issues.count} {issues.count === 1 ? 'row' : 'rows'} with issues
+        </button>
+        <button
+          title="Row height"
+          aria-expanded={panel === 'Row height'}
+          className={panel === 'Row height' ? 'qc-on' : ''}
+          onClick={() => setPanel(panel === 'Row height' ? null : 'Row height')}
+        >
+          <Rows3 size={15} />
+          Row height
+        </button>
+        <Diagnostics issues={issues} />
+        <span className="qc-count">
+          {filtered.length.toLocaleString()} {filtered.length === 1 ? 'record' : 'records'}
+        </span>
+        {panel && (
+          <section className="qc-panel qc-tools" role="dialog" aria-label={panel}>
+            {panel === 'Search' && (
+              <input
+                autoFocus
+                aria-label="Search visible columns"
+                placeholder="Search visible columns"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            )}
+            {panel === 'Filter' && (
+              <FilterControls
+                fields={columns}
+                rules={activeRules}
+                change={setRules}
+                mode={mode}
+                setMode={setMode}
+              />
+            )}
+            {panel === 'Sort' && (
+              <OrderControls fields={columns} orders={validSort} change={setSort} label="Sort" />
+            )}
+            {panel === 'Group' && (
+              <>
+                <OrderControls fields={groupFields} orders={groups} change={setGroups} label="Group" />
+                {!!groups.length && (
+                  <div>
+                    <button onClick={() => setCollapsed(new Set(grouped.keys))}>Collapse all</button>
+                    <button onClick={() => setCollapsed(new Set())}>Expand all</button>
+                  </div>
+                )}
+              </>
+            )}
+            {panel === 'Row height' && (
+              <select
+                aria-label="Row height"
+                value={effectiveHeight}
+                onChange={(e) => setHeight(e.target.value)}
+              >
+                {['short', 'medium', 'tall'].map((h) => (
+                  <option key={h}>{h}</option>
+                ))}
+              </select>
+            )}
+          </section>
+        )}
+      </header>
+      {filtered.length ? (
+        <Grid
+          table={table}
+          session={session}
+          notify={setError}
+          issues={issues}
+          columns={columns}
+          rows={grouped.visible}
+          groupFields={groupFields}
+          collapsed={collapsed}
+          toggle={toggle}
+          rowHeight={pixelsPerRow(effectiveHeight)}
+          canExpand={table.hasPermissionToExpandRecords()}
+        />
+      ) : (
+        <div className="qc-state">
+          {records.length ? (
+            <>
+              No records match these filters <button onClick={clear}>Clear filters</button>
+            </>
+          ) : (
+            'No records in this table.'
+          )}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="qc-toast">
+          {error}
+          <button aria-label="Dismiss error" onClick={() => setError('')}>
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
