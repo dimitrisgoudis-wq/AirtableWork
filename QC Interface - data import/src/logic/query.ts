@@ -1,4 +1,4 @@
-export type Kind = 'text' | 'number' | 'date' | 'select' | 'checkbox' | 'link';
+export type Kind = 'text' | 'number' | 'date' | 'select' | 'checkbox' | 'link' | 'linkedRecord';
 export type QueryField = {id: string; kind: Kind; percent?: boolean};
 export type DataRow = {
   id: string;
@@ -13,6 +13,7 @@ export const operators: Record<Kind, string[]> = {
   date: ['is', 'is before', 'is after', 'is empty', 'is not empty'],
   select: ['is', 'is not', 'is any of', 'is empty'],
   checkbox: ['is checked', 'is not checked'],
+  linkedRecord: ['contains', 'is empty', 'is not empty'],
   link: ['contains', 'is empty', 'is not empty'],
 };
 
@@ -30,12 +31,27 @@ function choiceNames(raw: unknown): string[] {
         : [],
   );
 }
+export function linkedChoices(rows: DataRow[], field: string) {
+  const links = new Map<string, string>();
+  for (const row of rows) {
+    const raw = row.getCellValue(field);
+    if (!Array.isArray(raw)) continue;
+    for (const entry of raw) {
+      if (typeof entry?.id === 'string') links.set(entry.id, String(entry.name || entry.id));
+    }
+  }
+  return [...links].map(([id, name]) => ({id, name})).sort((a, b) => collator.compare(a.name, b.name));
+}
+
 function matches(row: DataRow, field: QueryField, rule: Rule) {
   const raw = row.getCellValue(field.id);
   if (rule.op === 'is empty') return empty(raw);
   if (rule.op === 'is not empty') return !empty(raw);
   if (field.kind === 'checkbox') return (raw === true) === (rule.op === 'is checked');
   const operand = rule.value[0] ?? '';
+  if (field.kind === 'linkedRecord') {
+    return Array.isArray(raw) && raw.some((link) => rule.value.includes(link?.id));
+  }
   if (field.kind === 'select') {
     const choices = choiceNames(raw);
     const match = rule.value.some((v) => choices.includes(v));
@@ -128,6 +144,7 @@ export type Group<T> = {
   sample: T;
   count: number;
   issues: number;
+  sums: Map<string, number>;
 };
 export type ViewRow<T> = {record: T; number: number} | {group: Group<T>};
 export function groupRecords<T extends DataRow>(
@@ -135,6 +152,7 @@ export function groupRecords<T extends DataRow>(
   levels: Order[],
   hasIssue: (row: T) => boolean,
   collapsed: Set<string>,
+  numericFields: string[] = [],
 ) {
   const visible: ViewRow<T>[] = [];
   const keys: string[] = [];
@@ -162,10 +180,20 @@ export function groupRecords<T extends DataRow>(
       const next = [...path, field, label],
         key = JSON.stringify(next);
       keys.push(key);
-      if (!hidden)
+      if (!hidden) {
+        const sums = new Map<string, number>();
+        for (const id of numericFields) {
+          let sum = 0;
+          for (const row of members) {
+            const value = row.getCellValue(id);
+            if (typeof value === 'number' && Number.isFinite(value)) sum += value;
+          }
+          sums.set(id, sum);
+        }
         visible.push({
           group: {
             key,
+            sums,
             field,
             label,
             depth,
@@ -174,6 +202,7 @@ export function groupRecords<T extends DataRow>(
             issues: members.filter(hasIssue).length,
           },
         });
+      }
       collect(members, depth + 1, next, hidden || collapsed.has(key));
     }
   }

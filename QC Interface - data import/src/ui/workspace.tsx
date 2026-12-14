@@ -6,7 +6,15 @@ import {
   type Record as AirtableRecord,
 } from '@airtable/blocks/interface/models';
 import {Search, ListFilter, Layers, ArrowDownUp, Rows3, TriangleAlert, Plus, X} from 'lucide-react';
-import {applyFilters, groupRecords, operators, sortRecords, type Rule, type Order} from '../logic/query';
+import {
+  applyFilters,
+  groupRecords,
+  linkedChoices,
+  operators,
+  sortRecords,
+  type Rule,
+  type Order,
+} from '../logic/query';
 import {pixelsPerRow, uniqueFields} from '../logic/grid';
 import {choices, kind, resultConfig} from './kind';
 import {Diagnostics, type Issues} from './issues';
@@ -29,16 +37,77 @@ const buttons = [
   ['Sort', ArrowDownUp],
 ] as const;
 
+type Option = {value: string; label: string};
+type OptionMap = Map<string, Option[]>;
+
+function FilterPicker({
+  options,
+  rule,
+  change,
+}: {
+  options: Option[];
+  rule: Rule;
+  change: (values: string[]) => void;
+}) {
+  if (rule.op === 'is any of') {
+    return (
+      <details className="qc-multichoice">
+        <summary aria-label="Filter values">
+          {rule.value.length ? rule.value.length + ' selected' : 'Choose options…'}
+        </summary>
+        {options.map((option) => (
+          <label key={option.value}>
+            <input
+              type="checkbox"
+              checked={rule.value.includes(option.value)}
+              onChange={(event) =>
+                change(
+                  event.target.checked
+                    ? [...rule.value, option.value]
+                    : rule.value.filter((value) => value !== option.value),
+                )
+              }
+            />
+            {option.label}
+          </label>
+        ))}
+      </details>
+    );
+  }
+  return (
+    <select
+      aria-label="Filter value"
+      value={rule.value[0] ?? ''}
+      onChange={(event) => change([event.target.value])}
+    >
+      <option value="" disabled>
+        Choose…
+      </option>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function OrderControls({
   fields,
   orders,
   change,
   label,
+  options,
+  values,
+  onValue,
 }: {
   fields: Field[];
   orders: Order[];
   change: (value: Order[]) => void;
   label: string;
+  options?: OptionMap;
+  values?: Record<string, string>;
+  onValue?: (field: string, value: string) => void;
 }) {
   const available = fields.filter((f) => !orders.some((o) => o.field === f.id));
   return (
@@ -68,6 +137,20 @@ function OrderControls({
             <option value="false">A → Z</option>
             <option value="true">Z → A</option>
           </select>
+          {options?.has(order.field) && onValue && (
+            <select
+              aria-label={'Group value ' + (index + 1)}
+              value={values?.[order.field] ?? ''}
+              onChange={(e) => onValue(order.field, e.target.value)}
+            >
+              <option value="">All values</option>
+              {options.get(order.field)?.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             aria-label={'Remove ' + label + ' ' + (index + 1)}
             onClick={() => change(orders.filter((_, i) => i !== index))}
@@ -87,6 +170,7 @@ function OrderControls({
 }
 
 function FilterControls({
+  options,
   fields,
   rules,
   change,
@@ -95,6 +179,7 @@ function FilterControls({
 }: {
   fields: Field[];
   rules: Rule[];
+  options: OptionMap;
   change: (v: Rule[]) => void;
   mode: 'AND' | 'OR';
   setMode: (v: 'AND' | 'OR') => void;
@@ -142,24 +227,12 @@ function FilterControls({
             </select>
             {!rule.op.includes('empty') &&
               type !== 'checkbox' &&
-              (type === 'select' ? (
-                <select
-                  aria-label="Filter value"
-                  multiple={rule.op === 'is any of'}
-                  value={rule.op === 'is any of' ? rule.value : (rule.value[0] ?? '')}
-                  onChange={(e) =>
-                    patch(rule.id, {value: Array.from(e.target.selectedOptions, (o) => o.value)})
-                  }
-                >
-                  {rule.op !== 'is any of' && (
-                    <option value="" disabled>
-                      Choose…
-                    </option>
-                  )}
-                  {choices(field).map((c) => (
-                    <option key={c.id}>{c.name}</option>
-                  ))}
-                </select>
+              (options.has(field.id) ? (
+                <FilterPicker
+                  options={options.get(field.id) ?? []}
+                  rule={rule}
+                  change={(value) => patch(rule.id, {value})}
+                />
               ) : (
                 <input
                   aria-label="Filter value"
@@ -247,19 +320,74 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
       ),
     [columns],
   );
+  const [groupValues, setGroupValues] = useState<Record<string, string>>({});
+  const options = useMemo(() => {
+    const map: OptionMap = new Map();
+    const ids = new Set([...groups, ...rules].map((item) => item.field));
+    for (const field of groupFields) {
+      if (!ids.has(field.id)) continue;
+      const type = kind(field);
+      if (type === 'select')
+        map.set(
+          field.id,
+          choices(field).map((c) => ({value: c.name, label: c.name})),
+        );
+      if (type === 'linkedRecord')
+        map.set(
+          field.id,
+          linkedChoices(records, field.id).map((c) => ({value: c.id, label: c.name})),
+        );
+    }
+    return map;
+  }, [groupFields, groups, records, rules]);
   const activeRules = useMemo(() => rules.filter((r) => specs.has(r.field)), [rules, specs]);
   const validSort = useMemo(() => sort.filter((o) => specs.has(o.field)), [sort, specs]);
   const filtered = useMemo(() => {
-    const matching = applyFilters(records, specs, activeRules, mode).filter(
+    const groupSpecs = new Map(groupFields.map((f) => [f.id, {id: f.id, kind: kind(f)}]));
+    const groupRules = groups.flatMap(({field}) => {
+      const value = groupValues[field];
+      if (!value || !options.get(field)?.some((option) => option.value === value)) return [];
+      return [
+        {
+          id: field,
+          field,
+          value: [value],
+          op: groupSpecs.get(field)?.kind === 'linkedRecord' ? 'contains' : 'is',
+        },
+      ];
+    });
+    const inGroups = applyFilters(records, groupSpecs, groupRules, 'AND');
+    const matching = applyFilters(inGroups, specs, activeRules, mode).filter(
       (r) =>
         (!only || !!issues.byId.get(r.id)?.details.size) &&
         (!term || columns.some((f) => r.getCellValueAsString(f.id).toLocaleLowerCase().includes(term))),
     );
     return sortRecords(matching, validSort);
-  }, [records, issues, specs, activeRules, mode, only, term, columns, validSort]);
+  }, [
+    records,
+    issues,
+    specs,
+    activeRules,
+    mode,
+    only,
+    term,
+    columns,
+    validSort,
+    groups,
+    groupFields,
+    groupValues,
+    options,
+  ]);
   const grouped = useMemo(
-    () => groupRecords(filtered, groups, (r) => !!issues.byId.get(r.id)?.details.size, collapsed),
-    [filtered, groups, issues, collapsed],
+    () =>
+      groupRecords(
+        filtered,
+        groups,
+        (r) => !!issues.byId.get(r.id)?.details.size,
+        collapsed,
+        columns.filter((f) => kind(f) === 'number').map((f) => f.id),
+      ),
+    [filtered, groups, issues, collapsed, columns],
   );
   const effectiveHeight = heightOverride ?? height;
   const counts = {
@@ -270,6 +398,7 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
   };
   function clear() {
     setRules([]);
+    setGroupValues({});
     setSearch('');
     setTerm('');
     setOnly(false);
@@ -336,6 +465,7 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
             {panel === 'Filter' && (
               <FilterControls
                 fields={columns}
+                options={options}
                 rules={activeRules}
                 change={setRules}
                 mode={mode}
@@ -347,7 +477,20 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
             )}
             {panel === 'Group' && (
               <>
-                <OrderControls fields={groupFields} orders={groups} change={setGroups} label="Group" />
+                <OrderControls
+                  fields={groupFields}
+                  orders={groups}
+                  change={(orders) => {
+                    setGroups(orders);
+                    setGroupValues((prev) =>
+                      Object.fromEntries(orders.map((o) => [o.field, prev[o.field] ?? ''])),
+                    );
+                  }}
+                  label="Group"
+                  options={options}
+                  values={groupValues}
+                  onValue={(field, value) => setGroupValues((prev) => ({...prev, [field]: value}))}
+                />
                 {!!groups.length && (
                   <div>
                     <button onClick={() => setCollapsed(new Set(grouped.keys))}>Collapse all</button>

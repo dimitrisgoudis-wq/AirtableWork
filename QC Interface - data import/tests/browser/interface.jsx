@@ -77,7 +77,7 @@ function read(index, id) {
     case 'f9':
       return choiceList;
     case 'f10':
-      return [{id: 'link', name: 'Linked ' + (index % 4)}];
+      return [{id: 'link' + (index % 4), name: 'Linked ' + (index % 4)}];
     default:
       return 'r' + index + ' ' + fieldMap.get(id)?.name;
   }

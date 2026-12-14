@@ -28,6 +28,7 @@ export function kind(field: Field): Kind {
     case FieldType.AUTO_NUMBER:
       return 'number';
     case FieldType.MULTIPLE_RECORD_LINKS:
+      return 'linkedRecord';
     case FieldType.MULTIPLE_LOOKUP_VALUES:
       return 'link';
     default:
@@ -72,4 +73,17 @@ export function expandsOnEdit(field: Field) {
     FieldType.MULTIPLE_COLLABORATORS,
     FieldType.MULTIPLE_ATTACHMENTS,
   ].some((t) => t === field.type);
+}
+
+export function formatSum(field: Field, sum: number): string {
+  const config = resultConfig(field);
+  const options = config.options;
+  const precision = options && 'precision' in options ? options.precision : undefined;
+  const formatted = sum.toLocaleString(undefined, {
+    style: config.type === FieldType.PERCENT ? 'percent' : 'decimal',
+    minimumFractionDigits: precision,
+    maximumFractionDigits: precision ?? 8,
+  });
+  if (config.type === FieldType.CURRENCY) return (config.options.symbol ?? '') + formatted;
+  return config.type === FieldType.DURATION ? formatted + ' s' : formatted;
 }

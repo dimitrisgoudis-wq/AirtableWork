@@ -91,6 +91,21 @@ try {
   await page.getByLabel('Filter operator').selectOption('≥');
   await page.getByLabel('Filter value').fill('1999');
   await visible(cell(1999, 0));
+  for (const [field, option, count] of [
+    ['f8', 'One', '1,000 records'],
+    ['f9', 'Two', '2,000 records'],
+    ['f10', 'link3', '500 records'],
+  ]) {
+    await page.getByLabel('Filter field', {exact: true}).selectOption(field);
+    await page.getByRole('combobox', {name: 'Filter value', exact: true}).selectOption(option);
+    assert.equal(await page.locator('.qc-count').innerText(), count);
+  }
+  await page.getByLabel('Filter field', {exact: true}).selectOption('f8');
+  await page.getByLabel('Filter operator').selectOption('is any of');
+  await page.getByLabel('Filter values', {exact: true}).click();
+  await page.getByRole('checkbox', {name: 'One', exact: true}).check();
+  await page.getByRole('checkbox', {name: 'Two', exact: true}).check();
+  assert.equal(await page.locator('.qc-count').innerText(), '2,000 records');
   await button('Remove condition').click();
   await close();
   await button('Sort').click();
@@ -105,6 +120,12 @@ try {
   await page.getByLabel('Group field 1').selectOption('f8');
   await button('Add group').click();
   await page.getByLabel('Group field 2').selectOption('f10');
+  await page.getByLabel('Group value 1').selectOption('Two');
+  await page.getByLabel('Group value 2').selectOption('link3');
+  assert.equal(await page.locator('.qc-count').innerText(), '500 records');
+  assert.equal(await page.getByLabel('Sum of Field 4', {exact: true}).first().innerText(), '500,500');
+  await page.getByLabel('Group value 2').selectOption('');
+  await page.getByLabel('Group value 1').selectOption('');
   await button('Collapse all').click();
   assert.equal(await page.locator('.qc-data').count(), 0);
   await button('Expand all').click();

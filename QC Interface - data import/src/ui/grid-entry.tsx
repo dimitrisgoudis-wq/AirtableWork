@@ -43,7 +43,7 @@ function TableGrid({
       columns={columns}
       defaults={defaults}
       height={rowHeight}
-      records={records}
+      records={records.slice()}
       issues={issues}
     />
   );

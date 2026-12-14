@@ -2,7 +2,7 @@ import React, {Component, memo, useLayoutEffect, useRef, useState} from 'react';
 import {CellRenderer, expandRecord, useWatchable} from '@airtable/blocks/interface/ui';
 import type {Table, Field, Record as AirtableRecord} from '@airtable/blocks/interface/models';
 import {EditableCell, type editSession} from './editing';
-import {editorKind} from './kind';
+import {editorKind, formatSum} from './kind';
 import type {ViewRow} from '../logic/query';
 import {ChevronRight, ChevronDown, Expand, LockKeyhole} from 'lucide-react';
 import {columnWindow, GUTTER, MIN_WIDTH, rowWindow} from '../logic/grid';
@@ -260,8 +260,14 @@ export function Grid({
                 className="qc-group"
                 style={{height: rowHeight}}
               >
-                <div role="gridcell" aria-colspan={columns.length + 1}>
+                <div
+                  className="qc-group-label"
+                  role="gridcell"
+                  aria-colspan={2}
+                  style={{width: GUTTER + widths[0]}}
+                >
                   <button
+                    title={field.name + ' · ' + (g.label || '(Empty)') + ' · ' + g.count + ' records'}
                     onClick={() => toggle(g.key)}
                     aria-expanded={!collapsed.has(g.key)}
                     style={{paddingLeft: 8 + g.depth * 20}}
@@ -272,7 +278,30 @@ export function Grid({
                     <span>{g.count}</span>
                     {g.issues > 0 && <b className="qc-badge">{g.issues} with issues</b>}
                   </button>
+                  {g.sums.has(columns[0].id) && (
+                    <span className="qc-sum" aria-label={'Sum of ' + columns[0].name}>
+                      {formatSum(columns[0], g.sums.get(columns[0].id)!)}
+                    </span>
+                  )}
                 </div>
+                {visible.map((pos) => {
+                  const column = columns[pos.index],
+                    sum = g.sums.get(column.id);
+                  if (pos.index === 0 || sum === undefined) return null;
+                  return (
+                    <div
+                      key={column.id}
+                      role="gridcell"
+                      aria-colindex={pos.index + 2}
+                      className="qc-group-sum"
+                      style={placement(pos)}
+                      aria-label={'Sum of ' + column.name}
+                      title={'Sum of ' + column.name + ': ' + formatSum(column, sum)}
+                    >
+                      {formatSum(column, sum)}
+                    </div>
+                  );
+                })}
               </div>
             );
           }

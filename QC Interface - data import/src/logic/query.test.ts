@@ -68,3 +68,16 @@ it('groups on joined values, puts empty last, counts and collapses both levels',
   expect(grouped.visible.at(-1)).toMatchObject({record: {id: 'c'}});
   expect(groupRecords(rows, orders.slice(0, 1), () => false, new Set(grouped.keys)).visible).toHaveLength(2);
 });
+
+it('sums finite numeric cells in each level, including collapsed groups', () => {
+  const members = [8, -3, null, NaN, Infinity, '10'].map((value, i) => row(String(i), value));
+  const levels = [
+    {field: 'team', desc: false},
+    {field: 'f', desc: false},
+  ];
+  const grouped = groupRecords(members, levels, () => false, new Set(), ['f']);
+  expect(grouped.visible[0]).toMatchObject({group: {sums: new Map([['f', 5]])}});
+  const collapsed = groupRecords(members.slice(1), levels, () => false, new Set(grouped.keys), ['f']);
+  expect(collapsed.visible).toHaveLength(1);
+  expect(collapsed.visible[0]).toMatchObject({group: {sums: new Map([['f', -3]])}});
+});

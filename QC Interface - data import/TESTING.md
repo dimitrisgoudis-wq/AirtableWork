@@ -38,3 +38,7 @@ From the extension directory, run `npm ci`, `npm test`, `npm run typecheck`, `np
 9. With a disposable record, verify a rejected update reverts and the error message is visible. The automated test simulates rejection without changing Airtable permissions.
 10. Check native cells, active cells, issue tints, hover tooltips and controls in both themes and all three heights.
 11. Measure a cold and warm load and filter/group changes with ~2,000 records and 50 visible fields. Scroll in both axes; check for blank areas and typing latency. Record host, counts and timings separately from synthetic measurements.
+
+## Group sums and value pickers
+
+Group by a single-select field and then by a linked-record field. Compare positive, negative, zero and blank values in each numeric column with the sum of the group's filtered records. Collapse a group, resize a numeric column and scroll horizontally; its totals should stay aligned. In Filter, choose individual select options or linked records, and try several choices using **is any of**. In Group, choose a value at each level, then restore **All values**. Confirm that record counts and sums follow the selection.
