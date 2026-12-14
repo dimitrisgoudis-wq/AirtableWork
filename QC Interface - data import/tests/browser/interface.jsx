@@ -9,6 +9,7 @@ const fixture = (window.fixture = {
   last: true,
   count: 2000,
   expand: null,
+  singleLink: false,
   writeAllowed: true,
   reject: false,
   writes: [],
@@ -19,6 +20,7 @@ const choiceList = [
   {id: 'one', name: 'One'},
   {id: 'two', name: 'Two'},
 ];
+const links = Array.from({length: 5}, (_, i) => ({id: 'link' + i, name: 'Linked ' + i}));
 const types = [
   'SINGLE_LINE_TEXT',
   'FORMULA',
@@ -44,7 +46,15 @@ const fields = Array.from({length: 50}, (_, i) => {
     name: 'Field ' + (i + 1),
     type,
     isComputed: ['FORMULA', 'ROLLUP', 'MULTIPLE_LOOKUP_VALUES'].includes(type),
-    config: {type, options: {choices: choiceList}},
+    config: {
+      type,
+      options: {
+        choices: choiceList,
+        get prefersSingleRecordLink() {
+          return fixture.singleLink;
+        },
+      },
+    },
     isDeleted: false,
   };
 });
@@ -89,6 +99,10 @@ function display(v) {
 }
 const records = Array.from({length: 2000}, (_, i) => ({
   id: 'r' + i,
+  async fetchForeignRecordsAsync(field, query) {
+    if (field.id !== 'f10') throw new Error('Unexpected link field');
+    return {records: links.filter((link) => link.name.includes(query))};
+  },
   getCellValue: (id) => read(i, typeof id === 'string' ? id : id.id),
   getCellValueAsString: (id) => display(read(i, typeof id === 'string' ? id : id.id)),
 }));
@@ -104,7 +118,9 @@ const table = {
     if (fixture.reject) throw new Error('Sample save rejected');
     const [[id, value]] = Object.entries(patch);
     const resolve = (v) =>
-      v && typeof v === 'object' && 'id' in v ? choiceList.find((c) => c.id === v.id) : v;
+      v && typeof v === 'object' && 'id' in v
+        ? (id === 'f10' ? links : choiceList).find((c) => c.id === v.id)
+        : v;
     mutations.set(record.id.slice(1) + '/' + id, Array.isArray(value) ? value.map(resolve) : resolve(value));
     window.refresh();
   },

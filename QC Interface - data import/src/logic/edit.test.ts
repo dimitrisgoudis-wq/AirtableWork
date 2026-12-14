@@ -32,3 +32,13 @@ it('writes only existing choice IDs and accepts cleared select values', () => {
   expect(prepareEdit('checkbox', false, []).value).toBe(false);
   expect(prepareEdit('longText', 'abc\ndef', []).value).toBe('abc\ndef');
 });
+it('preserves ordered linked IDs and clears links with an empty array', () => {
+  const links = [
+    {id: 'first', name: 'Same name'},
+    {id: 'second', name: 'Same name'},
+  ];
+  expect(initialDraft('linkedRecord', links)).toEqual(['first', 'second']);
+  expect(prepareEdit('linkedRecord', ['second'], links).value).toEqual([{id: 'second'}]);
+  expect(prepareEdit('linkedRecord', [], links).value).toEqual([]);
+  expect(() => prepareEdit('linkedRecord', ['unknown'], links)).toThrow();
+});

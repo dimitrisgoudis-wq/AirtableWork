@@ -2,6 +2,7 @@ import React, {useLayoutEffect, useRef, useState, useSyncExternalStore} from 're
 import {expandRecord} from '@airtable/blocks/interface/ui';
 import type {Table, Field, Record as AirtableRecord} from '@airtable/blocks/interface/models';
 import {initialDraft, isCellEditable, prepareEdit, type Draft, type EditorKind} from '../logic/edit';
+import {LinkEditor} from './link-editor';
 import {choices, editorKind, expandsOnEdit} from './kind';
 
 export function editSession() {
@@ -171,11 +172,17 @@ export function EditableCell({
     }
     setDraft(initialDraft(kind, record.getCellValue(field)));
   }
-  function commit(direction = 'ArrowDown') {
-    if (draft === null || !kind || !node.current) return;
+  function commit(direction = 'ArrowDown', next = draft, options = choices(field)) {
+    if (next === null || !kind || !node.current) return;
     try {
       if (!allowed()) throw new Error('You no longer have permission to edit this cell.');
-      const {value, label} = prepareEdit(kind, draft, choices(field));
+      if (
+        kind === 'linkedRecord' &&
+        JSON.stringify(initialDraft(kind, record.getCellValue(field))) !== JSON.stringify(draft)
+      ) {
+        throw new Error('Links changed while editing. Cancel and reopen this cell to see the latest links.');
+      }
+      const {value, label} = prepareEdit(kind, next, options);
       const cell = node.current;
       setDraft(null);
       void session
@@ -183,6 +190,7 @@ export function EditableCell({
         .catch((error) => notify(error instanceof Error ? error.message : String(error)));
       move(direction, cell);
     } catch (error) {
+      if (kind === 'linkedRecord') setDraft(null);
       notify(error instanceof Error ? error.message : String(error));
     }
   }
@@ -216,7 +224,18 @@ export function EditableCell({
         }
       }}
     >
-      {draft !== null && kind ? (
+      {Array.isArray(draft) && kind === 'linkedRecord' ? (
+        <LinkEditor
+          record={record}
+          field={field}
+          initial={draft}
+          save={(ids, links) => commit('ArrowDown', ids, links)}
+          cancel={() => {
+            setDraft(null);
+            node.current?.focus();
+          }}
+        />
+      ) : draft !== null && kind ? (
         <Editor
           kind={kind}
           field={field}

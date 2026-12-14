@@ -62,13 +62,14 @@ export function editorKind(field: Field) {
       return 'single';
     case FieldType.MULTIPLE_SELECTS:
       return 'multi';
+    case FieldType.MULTIPLE_RECORD_LINKS:
+      return 'linkedRecord';
     default:
       return null;
   }
 }
 export function expandsOnEdit(field: Field) {
   return [
-    FieldType.MULTIPLE_RECORD_LINKS,
     FieldType.SINGLE_COLLABORATOR,
     FieldType.MULTIPLE_COLLABORATORS,
     FieldType.MULTIPLE_ATTACHMENTS,

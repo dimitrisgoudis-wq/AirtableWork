@@ -7,7 +7,8 @@ export type EditorKind =
   | 'date'
   | 'checkbox'
   | 'single'
-  | 'multi';
+  | 'multi'
+  | 'linkedRecord';
 export type Draft = string | string[] | boolean;
 type Choice = {id: string; name: string};
 
@@ -20,7 +21,7 @@ function selectedId(value: unknown): string {
 }
 
 export function initialDraft(kind: EditorKind, value: unknown): Draft {
-  if (kind === 'multi') return Array.isArray(value) ? value.map(selectedId) : [];
+  if (kind === 'multi' || kind === 'linkedRecord') return Array.isArray(value) ? value.map(selectedId) : [];
   if (kind === 'single') return selectedId(value);
   if (kind === 'checkbox') return value === true;
   if (value == null) return '';
@@ -30,7 +31,7 @@ export function initialDraft(kind: EditorKind, value: unknown): Draft {
 
 export function prepareEdit(kind: EditorKind, draft: Draft, choices: Choice[]) {
   if (kind === 'checkbox') return {value: draft === true, label: draft === true ? '✓' : ''};
-  if (kind === 'single' || kind === 'multi') {
+  if (kind === 'single' || kind === 'multi' || kind === 'linkedRecord') {
     const ids = Array.isArray(draft) ? draft : draft ? [String(draft)] : [];
     const selected = ids.map((id) => {
       const choice = choices.find((c) => c.id === id);

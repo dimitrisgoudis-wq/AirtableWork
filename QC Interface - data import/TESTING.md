@@ -42,3 +42,7 @@ From the extension directory, run `npm ci`, `npm test`, `npm run typecheck`, `np
 ## Group sums and value pickers
 
 Group by a single-select field and then by a linked-record field. Compare positive, negative, zero and blank values in each numeric column with the sum of the group's filtered records. Collapse a group, resize a numeric column and scroll horizontally; its totals should stay aligned. In Filter, choose individual select options or linked records, and try several choices using **is any of**. In Group, choose a value at each level, then restore **All values**. Confirm that record counts and sums follow the selection.
+
+## Linked-record editing
+
+Double-click a writable linked-record cell or focus it and press Enter. Search for a destination record, select it, and save. Check adding, removing, clearing, cancelling and switching a single-link field. Verify untouched links retain their order, a rejected save restores the original links, and read-only users cannot open the editor. Lookups continue to display their calculated values.

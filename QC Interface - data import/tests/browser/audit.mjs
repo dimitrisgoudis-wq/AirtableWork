@@ -235,7 +235,31 @@ try {
   await edit(9, ['two'], [{id: 'two'}]);
   await reveal(10);
   await cell(0, 10).dblclick();
-  assert.equal(await page.evaluate(() => fixture.expand), 'r0');
+  const picker = page.getByRole('dialog', {name: 'Edit Field 11'});
+  await picker.getByLabel('Search linked records').fill('Linked 4');
+  await picker.getByRole('checkbox', {name: 'Linked 4'}).check();
+  await picker.getByRole('button', {name: 'Save links'}).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  assert.deepEqual(await page.evaluate(() => fixture.writes.at(-1).patch), {
+    f10: [{id: 'link0'}, {id: 'link4'}],
+  });
+  await configure({singleLink: true});
+  await cell(0, 10).press('Enter');
+  await picker.getByRole('radio', {name: 'Linked 2'}).check();
+  await picker.getByRole('button', {name: 'Save links'}).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  assert.deepEqual(await page.evaluate(() => fixture.writes.at(-1).patch), {f10: [{id: 'link2'}]});
+  await configure({reject: true});
+  await cell(0, 10).dblclick();
+  await picker.getByRole('button', {name: 'Remove Linked 2'}).click();
+  await picker.getByRole('button', {name: 'Save links'}).click();
+  await visible(page.getByRole('alert').getByText('Sample save rejected', {exact: false}));
+  assert.deepEqual(await page.evaluate(() => fixture.writes.at(-1).patch), {f10: []});
+  assert.equal(await cell(0, 10).innerText(), 'Linked 2');
+  await configure({reject: false, writeAllowed: false});
+  await cell(0, 10).dblclick();
+  assert.equal(await picker.count(), 0);
+  await configure({writeAllowed: true});
   await vp.evaluate((el) => el.scrollTo(0, 0));
   await visible(cell(0, 1));
   await cell(0, 1).dblclick();
