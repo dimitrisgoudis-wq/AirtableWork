@@ -5,21 +5,34 @@ export type Issues = ReturnType<ReturnType<typeof validationCache>>;
 
 export function Diagnostics({issues}: {issues: Issues}) {
   return (
-    issues.diagnostics.size > 0 && (
+    issues.count > 0 && (
       <details className="qc-diagnostics">
         <summary aria-label="Validation diagnostics">⚠</summary>
         <div className="qc-panel">
-          <strong>Unmatched validation tags</strong>
+          <strong>Validation issues across all rows</strong>
           <ul>
-            {[...issues.diagnostics.values()].map((item) => (
-              <li key={item.tag}>
-                {item.tag} · {item.rows} {item.rows === 1 ? 'row' : 'rows'}
-                <small>
-                  {[...item.sources].map(([source, count]) => source + ' (' + count + ')').join(', ')}
-                </small>
+            {issues.summary.map((item) => (
+              <li key={JSON.stringify([item.field, item.message])}>
+                {item.field} – {item.message} – {item.rows.toLocaleString()}{' '}
+                {item.rows === 1 ? 'row' : 'rows'}
               </li>
             ))}
           </ul>
+          {issues.diagnostics.size > 0 && (
+            <details>
+              <summary>Unmatched validation tags</summary>
+              <ul>
+                {[...issues.diagnostics.values()].map((item) => (
+                  <li key={item.tag}>
+                    {item.tag} · {item.rows} {item.rows === 1 ? 'row' : 'rows'}
+                    <small>
+                      {[...item.sources].map(([source, count]) => source + ' (' + count + ')').join(', ')}
+                    </small>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       </details>
     )

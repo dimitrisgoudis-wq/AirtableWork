@@ -1,5 +1,5 @@
 import {it, expect} from 'vitest';
-import {applyFilters, groupRecords, sortRecords, type Kind} from './query';
+import {applyFilters, groupRecords, uniqueTextCounts, sortRecords, type Kind} from './query';
 const row = (id: string, value: unknown, team = 'France') => ({
   id,
   getCellValue: (field: string) => (field === 'team' ? team : value),
@@ -80,4 +80,36 @@ it('sums finite numeric cells in each level, including collapsed groups', () => 
   const collapsed = groupRecords(members.slice(1), levels, () => false, new Set(grouped.keys), ['f']);
   expect(collapsed.visible).toHaveLength(1);
   expect(collapsed.visible[0]).toMatchObject({group: {sums: new Map([['f', -3]])}});
+});
+
+it('counts distinct nonblank text per column at both group levels and across the filtered table', () => {
+  const members = [
+    row('1', 'A', 'East'),
+    row('2', 'A', 'West'),
+    row('3', 'a', 'West'),
+    row('4', '  ', 'East'),
+    row('5', null, 'East'),
+  ];
+  expect(uniqueTextCounts(members, ['f', 'team'])).toEqual(
+    new Map([
+      ['f', 2],
+      ['team', 2],
+    ]),
+  );
+  const result = groupRecords(
+    members,
+    [
+      {field: 'team', desc: false},
+      {field: 'f', desc: false},
+    ],
+    () => false,
+    new Set(),
+    [],
+    ['f'],
+  );
+  const groups = result.visible.flatMap((item) => ('group' in item ? [item.group] : []));
+  expect(groups.find((group) => group.label === 'East')?.unique.get('f')).toBe(1);
+  expect(groups.find((group) => group.label === 'West')?.unique.get('f')).toBe(2);
+  expect(groups.find((group) => group.depth === 1 && group.label === 'A')?.unique.get('f')).toBe(1);
+  expect(uniqueTextCounts([], ['f']).get('f')).toBe(0);
 });

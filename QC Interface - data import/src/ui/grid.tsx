@@ -14,6 +14,14 @@ function placement(pos: Position): React.CSSProperties {
   return {width: pos.width, left: pos.left, position: pos.index === 0 ? 'sticky' : 'absolute'};
 }
 
+function groupAggregate(field: Field, group: {sums: Map<string, number>; unique: Map<string, number>}) {
+  const sum = group.sums.get(field.id);
+  if (sum !== undefined) return {label: 'Sum of ' + field.name, text: formatSum(field, sum)};
+  const count = group.unique.get(field.id);
+  if (count !== undefined)
+    return {label: 'Unique values in ' + field.name, text: count.toLocaleString() + ' unique'};
+}
+
 class CellBoundary extends Component<{children: React.ReactNode}, {failed: boolean}> {
   state = {failed: false};
   static getDerivedStateFromError() {
@@ -111,6 +119,7 @@ type GridProps = {
   issues: Issues;
   columns: Field[];
   rows: ViewRow<AirtableRecord>[];
+  unique: Map<string, number>;
   groupFields: Field[];
   collapsed: Set<string>;
   toggle: (key: string) => void;
@@ -124,6 +133,7 @@ export function Grid({
   notify,
   columns,
   rows,
+  unique,
   groupFields,
   collapsed,
   toggle,
@@ -209,163 +219,192 @@ export function Grid({
     return true;
   }
   return (
-    <div
-      className={'qc-viewport' + (scroll.left > 0 ? ' qc-scrolled' : '')}
-      ref={viewport}
-      onMouseOver={(e) => inspect(e.target)}
-      onMouseOut={(e) => inspect(e.relatedTarget)}
-      onFocus={(e) => inspect(e.target)}
-      onBlur={(e) => inspect(e.relatedTarget)}
-      onScroll={(e) => {
-        setAnchor(null);
-        setScroll({left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop});
-      }}
-    >
+    <>
       <div
-        role="grid"
-        aria-label="Quality check for Data import"
-        aria-rowcount={rows.length + 1}
-        aria-colcount={columns.length + 1}
-        className="qc-sheet"
-        style={{width: total}}
+        className={'qc-viewport' + (scroll.left > 0 ? ' qc-scrolled' : '')}
+        ref={viewport}
+        onMouseOver={(e) => inspect(e.target)}
+        onMouseOut={(e) => inspect(e.relatedTarget)}
+        onFocus={(e) => inspect(e.target)}
+        onBlur={(e) => inspect(e.relatedTarget)}
+        onScroll={(e) => {
+          setAnchor(null);
+          setScroll({left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop});
+        }}
       >
-        <div role="row" aria-rowindex={1} className="qc-row qc-header">
-          <div
-            role="columnheader"
-            className="qc-cell qc-gutter"
-            aria-label="Row number"
-            style={{width: GUTTER}}
-          />
-          {visible.map((pos) => (
-            <Header
-              key={columns[pos.index].id}
-              field={columns[pos.index]}
-              pos={pos}
-              onWidth={(width) =>
-                setWidths((prev) => ({...prev, [columns[pos.index].id]: Math.max(MIN_WIDTH, width)}))
-              }
+        <div
+          role="grid"
+          aria-label="Quality check for Data import"
+          aria-rowcount={rows.length + 1}
+          aria-colcount={columns.length + 1}
+          className="qc-sheet"
+          style={{width: total}}
+        >
+          <div role="row" aria-rowindex={1} className="qc-row qc-header">
+            <div
+              role="columnheader"
+              className="qc-cell qc-gutter"
+              aria-label="Row number"
+              style={{width: GUTTER}}
             />
-          ))}
-        </div>
-        <div aria-hidden style={{height: first * rowHeight}} />
-        {rows.slice(first, end).map((item, offset) => {
-          if ('group' in item) {
-            const g = item.group,
-              field = groupFields.find((f) => f.id === g.field)!;
+            {visible.map((pos) => (
+              <Header
+                key={columns[pos.index].id}
+                field={columns[pos.index]}
+                pos={pos}
+                onWidth={(width) =>
+                  setWidths((prev) => ({...prev, [columns[pos.index].id]: Math.max(MIN_WIDTH, width)}))
+                }
+              />
+            ))}
+          </div>
+          <div aria-hidden style={{height: first * rowHeight}} />
+          {rows.slice(first, end).map((item, offset) => {
+            if ('group' in item) {
+              const g = item.group,
+                field = groupFields.find((f) => f.id === g.field)!;
+              const primary = groupAggregate(columns[0], g);
+              return (
+                <div
+                  role="row"
+                  aria-rowindex={first + offset + 2}
+                  key={g.key}
+                  className="qc-group"
+                  style={{height: rowHeight}}
+                >
+                  <div
+                    className="qc-group-label"
+                    role="gridcell"
+                    aria-colspan={2}
+                    style={{width: GUTTER + widths[0]}}
+                  >
+                    <button
+                      title={field.name + ' · ' + (g.label || '(Empty)') + ' · ' + g.count + ' records'}
+                      onClick={() => toggle(g.key)}
+                      aria-expanded={!collapsed.has(g.key)}
+                      style={{paddingLeft: 8 + g.depth * 20}}
+                    >
+                      {collapsed.has(g.key) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                      <small>{field.name}</small>
+                      {g.label ? <Cell record={g.sample} field={field} wrap={false} /> : '(Empty)'}
+                      <span>{g.count}</span>
+                      {g.issues > 0 && <b className="qc-badge">{g.issues} with issues</b>}
+                    </button>
+                    {primary && (
+                      <span
+                        className="qc-sum"
+                        aria-label={primary.label}
+                        title={primary.label + ': ' + primary.text}
+                      >
+                        {primary.text}
+                      </span>
+                    )}
+                  </div>
+                  {visible.map((pos) => {
+                    const column = columns[pos.index],
+                      aggregate = groupAggregate(column, g);
+                    if (pos.index === 0 || !aggregate) return null;
+                    return (
+                      <div
+                        key={column.id}
+                        role="gridcell"
+                        aria-colindex={pos.index + 2}
+                        className="qc-group-sum"
+                        style={placement(pos)}
+                        aria-label={aggregate.label}
+                        title={aggregate.label + ': ' + aggregate.text}
+                      >
+                        {aggregate.text}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            }
+            const {record, number} = item;
             return (
               <div
+                key={record.id}
                 role="row"
                 aria-rowindex={first + offset + 2}
-                key={g.key}
-                className="qc-group"
+                className="qc-row qc-data"
                 style={{height: rowHeight}}
               >
-                <div
-                  className="qc-group-label"
-                  role="gridcell"
-                  aria-colspan={2}
-                  style={{width: GUTTER + widths[0]}}
-                >
-                  <button
-                    title={field.name + ' · ' + (g.label || '(Empty)') + ' · ' + g.count + ' records'}
-                    onClick={() => toggle(g.key)}
-                    aria-expanded={!collapsed.has(g.key)}
-                    style={{paddingLeft: 8 + g.depth * 20}}
-                  >
-                    {collapsed.has(g.key) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                    <small>{field.name}</small>
-                    {g.label ? <Cell record={g.sample} field={field} wrap={false} /> : '(Empty)'}
-                    <span>{g.count}</span>
-                    {g.issues > 0 && <b className="qc-badge">{g.issues} with issues</b>}
-                  </button>
-                  {g.sums.has(columns[0].id) && (
-                    <span className="qc-sum" aria-label={'Sum of ' + columns[0].name}>
-                      {formatSum(columns[0], g.sums.get(columns[0].id)!)}
-                    </span>
+                <div role="rowheader" className="qc-cell qc-gutter" style={{width: GUTTER}}>
+                  <span>{number}</span>
+                  {!!issues.byId.get(record.id)?.rowIssues.length && (
+                    <span
+                      className="qc-dot"
+                      tabIndex={0}
+                      role="img"
+                      aria-label="Row issues"
+                      data-issue=""
+                      data-record={record.id}
+                      aria-describedby={
+                        anchor?.dataset.record === record.id && anchor.dataset.issue === ''
+                          ? 'qc-issue-tip'
+                          : undefined
+                      }
+                    />
+                  )}
+                  {canExpand && (
+                    <button
+                      className="qc-expand"
+                      aria-label={'Expand row ' + number}
+                      onClick={() => expandRecord(record)}
+                    >
+                      <Expand size={14} />
+                    </button>
                   )}
                 </div>
-                {visible.map((pos) => {
-                  const column = columns[pos.index],
-                    sum = g.sums.get(column.id);
-                  if (pos.index === 0 || sum === undefined) return null;
-                  return (
-                    <div
-                      key={column.id}
-                      role="gridcell"
-                      aria-colindex={pos.index + 2}
-                      className="qc-group-sum"
-                      style={placement(pos)}
-                      aria-label={'Sum of ' + column.name}
-                      title={'Sum of ' + column.name + ': ' + formatSum(column, sum)}
-                    >
-                      {formatSum(column, sum)}
-                    </div>
-                  );
-                })}
+                {visible.map((pos) => (
+                  <EditableCell
+                    key={columns[pos.index].id}
+                    table={table}
+                    session={session}
+                    notify={notify}
+                    move={move}
+                    position={placement(pos)}
+                    index={pos.index}
+                    record={record}
+                    field={columns[pos.index]}
+                    issue={!!issues.byId.get(record.id)?.cellIssues.has(columns[pos.index].id)}
+                    described={
+                      anchor?.dataset.record === record.id && anchor.dataset.issue === columns[pos.index].id
+                    }
+                  >
+                    <Cell record={record} field={columns[pos.index]} wrap={rowHeight > 32} />
+                  </EditableCell>
+                ))}
               </div>
             );
-          }
-          const {record, number} = item;
-          return (
-            <div
-              key={record.id}
-              role="row"
-              aria-rowindex={first + offset + 2}
-              className="qc-row qc-data"
-              style={{height: rowHeight}}
-            >
-              <div role="rowheader" className="qc-cell qc-gutter" style={{width: GUTTER}}>
-                <span>{number}</span>
-                {!!issues.byId.get(record.id)?.rowIssues.length && (
-                  <span
-                    className="qc-dot"
-                    tabIndex={0}
-                    role="img"
-                    aria-label="Row issues"
-                    data-issue=""
-                    data-record={record.id}
-                    aria-describedby={
-                      anchor?.dataset.record === record.id && anchor.dataset.issue === ''
-                        ? 'qc-issue-tip'
-                        : undefined
-                    }
-                  />
-                )}
-                {canExpand && (
-                  <button
-                    className="qc-expand"
-                    aria-label={'Expand row ' + number}
-                    onClick={() => expandRecord(record)}
-                  >
-                    <Expand size={14} />
-                  </button>
-                )}
-              </div>
-              {visible.map((pos) => (
-                <EditableCell
-                  key={columns[pos.index].id}
-                  table={table}
-                  session={session}
-                  notify={notify}
-                  move={move}
-                  position={placement(pos)}
-                  index={pos.index}
-                  record={record}
-                  field={columns[pos.index]}
-                  issue={!!issues.byId.get(record.id)?.cellIssues.has(columns[pos.index].id)}
-                  described={
-                    anchor?.dataset.record === record.id && anchor.dataset.issue === columns[pos.index].id
-                  }
-                >
-                  <Cell record={record} field={columns[pos.index]} wrap={rowHeight > 32} />
-                </EditableCell>
-              ))}
-            </div>
-          );
-        })}
-        <div aria-hidden style={{height: Math.max(0, rows.length - end) * rowHeight}} />
+          })}
+          <div aria-hidden style={{height: Math.max(0, rows.length - end) * rowHeight}} />
+        </div>
+        {anchor && messages && <IssueTip anchor={anchor} messages={messages} />}
       </div>
-      {anchor && messages && <IssueTip anchor={anchor} messages={messages} />}
-    </div>
+      {unique.size > 0 && (
+        <div className="qc-text-totals" role="group" aria-label="Unique values for filtered rows">
+          <span className="qc-summary-gutter" style={{width: GUTTER}} />
+          {visible.map((pos) => {
+            const field = columns[pos.index],
+              count = unique.get(field.id);
+            if (count === undefined && pos.index !== 0) return null;
+            const label = 'Unique values in ' + field.name;
+            return (
+              <span
+                key={field.id}
+                className={pos.index === 0 ? 'qc-summary-primary' : undefined}
+                style={{width: pos.width, left: pos.left - (pos.index === 0 ? 0 : scroll.left)}}
+                aria-label={count === undefined ? undefined : label}
+                title={count === undefined ? undefined : label}
+              >
+                {count !== undefined && count.toLocaleString() + ' unique'}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </>
   );
 }

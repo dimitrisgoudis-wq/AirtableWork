@@ -88,3 +88,15 @@ export function formatSum(field: Field, sum: number): string {
   if (config.type === FieldType.CURRENCY) return (config.options.symbol ?? '') + formatted;
   return config.type === FieldType.DURATION ? formatted + ' s' : formatted;
 }
+
+export function isTextColumn(field: Field) {
+  const type = resultConfig(field).type;
+  return [
+    FieldType.SINGLE_LINE_TEXT,
+    FieldType.MULTILINE_TEXT,
+    FieldType.RICH_TEXT,
+    FieldType.EMAIL,
+    FieldType.URL,
+    FieldType.PHONE_NUMBER,
+  ].some((candidate) => candidate === type);
+}

@@ -2,7 +2,9 @@ export type NamedField = {id: string; name: string};
 type Reader = {getCellValue(id: string): unknown};
 export type Message = {text: string; sources: string[]};
 export type Problem = {tag: string; source: string};
+type IssueLabel = {field: string; message: string};
 export type Validation = {
+  issueLabels: Map<string, IssueLabel>;
   cellIssues: Map<string, string[]>;
   rowIssues: string[];
   unmatchedTags: string[];
@@ -26,8 +28,9 @@ function read(record: Reader, field: NamedField) {
   }
 }
 
-function parseValues(values: string[], fields: NamedField[], columns: Map<string, string>): Validation {
+function parseValues(values: string[], fields: NamedField[], columns: Map<string, NamedField>): Validation {
   const details = new Map<string, Message[]>();
+  const issueLabels = new Map<string, IssueLabel>();
   const problems: Problem[] = [];
   const unmatchedTags = new Set<string>();
   for (const [index, value] of values.entries()) {
@@ -38,7 +41,14 @@ function parseValues(values: string[], fields: NamedField[], columns: Map<string
       const line = original.replace(/^⚠[\uFE0E\uFE0F\s]*/u, '');
       const match = /^\[(.*?)\](?=\s|$)/u.exec(line);
       const tag = match?.[1].trim() ?? '';
-      const id = columns.get(tag.toLowerCase()) ?? '';
+      const column = columns.get(tag.toLowerCase());
+      const id = column?.id ?? '';
+      const issue = {
+        field: column?.name ?? (tag || 'Row issue'),
+        message:
+          tag && match ? line.slice(match[0].length).trim() || '(no message supplied)' : line || original,
+      };
+      issueLabels.set(JSON.stringify([id, tag.toLowerCase(), issue.message]), issue);
       const text = id ? line.slice(match![0].length).trim() : line || original;
       if (!id) {
         const label = tag || '(untagged)';
@@ -61,6 +71,7 @@ function parseValues(values: string[], fields: NamedField[], columns: Map<string
         messages.map((m) => m.text),
       );
   return {
+    issueLabels,
     cellIssues,
     rowIssues: (details.get('') ?? []).map((m) => m.text),
     unmatchedTags: [...unmatchedTags],
@@ -70,7 +81,7 @@ function parseValues(values: string[], fields: NamedField[], columns: Map<string
 }
 
 function names(columns: NamedField[]) {
-  return new Map(columns.map((field) => [field.name.trim().toLowerCase(), field.id]));
+  return new Map(columns.map((field) => [field.name.trim().toLowerCase(), field]));
 }
 
 export function parseValidation(record: Reader, validationFields: NamedField[], mappedColumns: NamedField[]) {
@@ -89,6 +100,7 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
     const next = new Map<string, {values: string[]; result: Validation}>();
     const byId = new Map<string, Validation>();
     const diagnostics = new Map<string, {tag: string; rows: number; sources: Map<string, number>}>();
+    const summary = new Map<string, IssueLabel & {rows: number}>();
     let count = 0;
     for (const record of records) {
       const values = fields.map((f) => read(record, f));
@@ -100,6 +112,11 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
       next.set(record.id, entry);
       byId.set(record.id, entry.result);
       if (entry.result.details.size) count++;
+      for (const [key, issue] of entry.result.issueLabels) {
+        const previous = summary.get(key);
+        if (previous) previous.rows++;
+        else summary.set(key, {...issue, rows: 1});
+      }
       for (const tag of entry.result.unmatchedTags) {
         const group = diagnostics.get(tag) ?? {tag, rows: 0, sources: new Map<string, number>()};
         group.rows++;
@@ -109,6 +126,13 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
       }
     }
     entries = next;
-    return {byId, diagnostics, count};
+    return {
+      byId,
+      diagnostics,
+      count,
+      summary: [...summary.values()].sort(
+        (a, b) => b.rows - a.rows || a.field.localeCompare(b.field) || a.message.localeCompare(b.message),
+      ),
+    };
   };
 }

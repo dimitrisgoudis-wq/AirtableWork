@@ -46,3 +46,7 @@ Group by a single-select field and then by a linked-record field. Compare positi
 ## Linked-record editing
 
 Double-click a writable linked-record cell or focus it and press Enter. Search for a destination record, select it, and save. Check adding, removing, clearing, cancelling and switching a single-link field. Verify untouched links retain their order, a rejected save restores the original links, and read-only users cannot open the editor. Lookups continue to display their calculated values.
+
+## Footer and issue summary
+
+Filter and group the table, then collapse both grouping levels. Check the footer against the number of matching records and the total loaded. Compare each text column's nonblank distinct count with the matching rows; group headers should show their own distinct counts. Open the warning icon and compare each field/message count against the affected records across the entire table. A repeated message from two validation sources on one record counts once. Fix a record and confirm the corresponding count drops.

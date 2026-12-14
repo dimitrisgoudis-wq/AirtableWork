@@ -136,6 +136,19 @@ export function sortRecords<T extends DataRow>(rows: T[], orders: Order[]): T[] 
   });
 }
 
+export function uniqueTextCounts(rows: DataRow[], fieldIds: string[]) {
+  const counts = new Map<string, number>();
+  for (const id of fieldIds) {
+    const values = new Set<string>();
+    for (const row of rows) {
+      const value = row.getCellValue(id);
+      if (typeof value === 'string' && value.trim()) values.add(value);
+    }
+    counts.set(id, values.size);
+  }
+  return counts;
+}
+
 export type Group<T> = {
   key: string;
   field: string;
@@ -145,6 +158,7 @@ export type Group<T> = {
   count: number;
   issues: number;
   sums: Map<string, number>;
+  unique: Map<string, number>;
 };
 export type ViewRow<T> = {record: T; number: number} | {group: Group<T>};
 export function groupRecords<T extends DataRow>(
@@ -153,6 +167,7 @@ export function groupRecords<T extends DataRow>(
   hasIssue: (row: T) => boolean,
   collapsed: Set<string>,
   numericFields: string[] = [],
+  textFields: string[] = [],
 ) {
   const visible: ViewRow<T>[] = [];
   const keys: string[] = [];
@@ -194,6 +209,7 @@ export function groupRecords<T extends DataRow>(
           group: {
             key,
             sums,
+            unique: uniqueTextCounts(members, textFields),
             field,
             label,
             depth,

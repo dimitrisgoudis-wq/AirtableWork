@@ -53,3 +53,23 @@ it('counts unmatched rows and sources and reparses just changed content', () => 
   expect(second.byId.get('r')?.cellIssues.get('f0')).toEqual(['Changed']);
   expect(cache([]).byId.size).toBe(0);
 });
+
+it('summarizes each issue once per row across mapped, unmatched, and untagged lines', () => {
+  const cache = validationCache(fields, columns);
+  const a = sample('[Cost Start] Missing\n[Other] Unknown\nNo tag', [
+    '[ cost START ] Missing',
+    '[Cost Start] Late',
+  ]);
+  const b = {...sample('[Cost Start] Missing\n[Other] Unknown\nNo tag'), id: 'b'};
+  expect(cache([a, b]).summary).toEqual(
+    expect.arrayContaining([
+      {field: 'Cost Start', message: 'Missing', rows: 2},
+      {field: 'Cost Start', message: 'Late', rows: 1},
+      {field: 'Other', message: 'Unknown', rows: 2},
+      {field: 'Row issue', message: 'No tag', rows: 2},
+    ]),
+  );
+  expect(cache([a, b]).summary).toHaveLength(4);
+  expect(cache([sample(null), b]).summary).toContainEqual({field: 'Cost Start', message: 'Missing', rows: 1});
+  expect(cache([]).summary).toEqual([]);
+});

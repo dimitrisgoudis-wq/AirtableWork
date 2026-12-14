@@ -9,6 +9,7 @@ import {Search, ListFilter, Layers, ArrowDownUp, Rows3, TriangleAlert, Plus, X} 
 import {
   applyFilters,
   groupRecords,
+  uniqueTextCounts,
   linkedChoices,
   operators,
   sortRecords,
@@ -16,7 +17,7 @@ import {
   type Order,
 } from '../logic/query';
 import {pixelsPerRow, uniqueFields} from '../logic/grid';
-import {choices, kind, resultConfig} from './kind';
+import {choices, isTextColumn, kind, resultConfig} from './kind';
 import {Diagnostics, type Issues} from './issues';
 import {editSession} from './editing';
 import {Grid} from './grid';
@@ -378,6 +379,8 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
     groupValues,
     options,
   ]);
+  const textFields = useMemo(() => columns.filter(isTextColumn).map((f) => f.id), [columns]);
+  const unique = useMemo(() => uniqueTextCounts(filtered, textFields), [filtered, textFields]);
   const grouped = useMemo(
     () =>
       groupRecords(
@@ -386,8 +389,9 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
         (r) => !!issues.byId.get(r.id)?.details.size,
         collapsed,
         columns.filter((f) => kind(f) === 'number').map((f) => f.id),
+        textFields,
       ),
-    [filtered, groups, issues, collapsed, columns],
+    [filtered, groups, issues, collapsed, columns, textFields],
   );
   const effectiveHeight = heightOverride ?? height;
   const counts = {
@@ -521,6 +525,7 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
           issues={issues}
           columns={columns}
           rows={grouped.visible}
+          unique={unique}
           groupFields={groupFields}
           collapsed={collapsed}
           toggle={toggle}
@@ -538,6 +543,10 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
           )}
         </div>
       )}
+      <footer className="qc-row-total" aria-label="Total rows">
+        {filtered.length !== records.length && filtered.length.toLocaleString() + ' of '}
+        {records.length.toLocaleString()} {records.length === 1 ? 'row' : 'rows'}
+      </footer>
       {error && (
         <div role="alert" className="qc-toast">
           {error}

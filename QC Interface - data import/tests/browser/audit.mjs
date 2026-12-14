@@ -73,7 +73,15 @@ try {
   await page.getByRole('img', {name: 'Row issues'}).first().focus();
   await visible(page.getByRole('tooltip').getByText('[Unmapped] Follow up', {exact: false}));
   await page.getByLabel('Validation diagnostics').click();
-  await visible(page.getByText('Unmatched validation tags'));
+  await visible(page.getByText('Field 1 – Missing cost – 1 row', {exact: true}));
+  await visible(page.getByText('Field 4 – Check amount – 20 rows', {exact: true}));
+  await visible(page.getByText('Unmapped – Follow up – 1 row', {exact: true}));
+  assert.equal(await page.getByLabel('Total rows', {exact: true}).innerText(), '2,000 rows');
+  const footer = page.getByRole('group', {name: 'Unique values for filtered rows'});
+  assert.equal(
+    await footer.getByLabel('Unique values in Field 1', {exact: true}).innerText(),
+    '2,000 unique',
+  );
   await page.getByLabel('Validation diagnostics').click();
   await button('20 rows with issues').click();
   assert.equal(await page.locator('.qc-count').innerText(), '20 records');
@@ -123,10 +131,17 @@ try {
   await page.getByLabel('Group value 1').selectOption('Two');
   await page.getByLabel('Group value 2').selectOption('link3');
   assert.equal(await page.locator('.qc-count').innerText(), '500 records');
+  assert.equal(await page.getByLabel('Total rows', {exact: true}).innerText(), '500 of 2,000 rows');
+  assert.equal(await footer.getByLabel('Unique values in Field 1', {exact: true}).innerText(), '500 unique');
   assert.equal(await page.getByLabel('Sum of Field 4', {exact: true}).first().innerText(), '500,500');
   await page.getByLabel('Group value 2').selectOption('');
   await page.getByLabel('Group value 1').selectOption('');
+  assert.equal(
+    await page.locator('.qc-group').first().getByLabel('Unique values in Field 1', {exact: true}).innerText(),
+    '1,000 unique',
+  );
   await button('Collapse all').click();
+  assert.equal(await page.getByLabel('Total rows', {exact: true}).innerText(), '2,000 rows');
   assert.equal(await page.locator('.qc-data').count(), 0);
   await button('Expand all').click();
   assert((await page.locator('.qc-data').count()) > 0);
@@ -224,7 +239,10 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.dataset.field), 'f0');
   await edit(0, 'Corrected', 'Corrected');
   await page.waitForFunction(() => !document.querySelector('[data-record="r0"][data-issue="f0"]'));
-  assert.equal(await page.getByLabel('Validation diagnostics').count(), 0);
+  await page.getByLabel('Validation diagnostics').click();
+  assert.equal(await page.getByText('Field 1 – Missing cost – 1 row', {exact: true}).count(), 0);
+  await visible(page.getByText('Field 4 – Check amount – 20 rows', {exact: true}));
+  await page.getByLabel('Validation diagnostics').click();
   await edit(2, 'First\nSecond', 'First\nSecond');
   await edit(3, '250', 250);
   await edit(4, '99.5', 99.5);
