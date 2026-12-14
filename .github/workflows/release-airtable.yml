@@ -1,0 +1,32 @@
+name: Release Quality check for Data import
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-airtable-cost-items
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: QC Interface - data import
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci && npm test && npm run typecheck && npm run lint && npm run build
+      - run: npm install --prefix "$RUNNER_TEMP/airtable-cli" @airtable/blocks-cli@3.0.3 --no-audit --no-fund
+      - name: Configure target and release
+        env:
+          blockID: ${{ vars.BLOCK_ID }}
+          AIRTABLE_ACCESS_TOKEN: ${{ secrets.AIRTABLE_ACCESS_TOKEN }}
+        run: |
+          set -eu
+          node scripts/configure-remote.mjs
+          : "${AIRTABLE_ACCESS_TOKEN:?Missing Actions secret AIRTABLE_ACCESS_TOKEN}"
+          trap 'rm -f .airtableblocksrc.json' EXIT
+          node -e "require('node:fs').writeFileSync('.airtableblocksrc.json', JSON.stringify({airtableApiKey:process.env.AIRTABLE_ACCESS_TOKEN}), {flag:'wx',mode:0o600})"
+          "$RUNNER_TEMP/airtable-cli/node_modules/.bin/block" release --comment "Quality check for Data import for live-data review"
