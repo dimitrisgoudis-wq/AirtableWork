@@ -16,6 +16,7 @@ import {
   type Rule,
   type Order,
 } from '../logic/query';
+import {indexFieldValues} from '../logic/field-values';
 import {pixelsPerRow, uniqueFields} from '../logic/grid';
 import {choices, isTextColumn, kind, resultConfig} from './kind';
 import {Diagnostics, type Issues} from './issues';
@@ -26,6 +27,8 @@ type Props = {
   table: Table;
   columns: Field[];
   defaults: (Field | null)[];
+  quickFields: Field[];
+  reportField: Field | null;
   height: string;
   records: AirtableRecord[];
   issues: Issues;
@@ -266,7 +269,7 @@ function FilterControls({
   );
 }
 
-export function Workspace({table, columns, defaults, height, records, issues}: Props) {
+export function Workspace({table, columns, defaults, quickFields, reportField, height, records, issues}: Props) {
   const [session] = useState(editSession);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -321,6 +324,16 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
       ),
     [columns],
   );
+  const valueIndexes = useMemo(() => new Map(
+    uniqueFields([...quickFields, reportField]).map((f) =>
+      [f.id, indexFieldValues(records, f.id, choices(f))] as const),
+  ), [records, quickFields, reportField]);
+  const [quickValues, setQuickValues] = useState<Record<string, string>>({});
+  const activeQuick = useMemo(() => quickFields.flatMap((field) => {
+    const index = valueIndexes.get(field.id)!;
+    const value = quickValues[field.id];
+    return index.labels.has(value) ? [{index, value}] : [];
+  }), [quickFields, valueIndexes, quickValues]);
   const [groupValues, setGroupValues] = useState<Record<string, string>>({});
   const options = useMemo(() => {
     const map: OptionMap = new Map();
@@ -360,6 +373,7 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
     const inGroups = applyFilters(records, groupSpecs, groupRules, 'AND');
     const matching = applyFilters(inGroups, specs, activeRules, mode).filter(
       (r) =>
+        activeQuick.every(({index, value}) => index.byRecord.get(r.id)?.has(value)) &&
         (!only || !!issues.byId.get(r.id)?.details.size) &&
         (!term || columns.some((f) => r.getCellValueAsString(f.id).toLocaleLowerCase().includes(term))),
     );
@@ -369,6 +383,7 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
     issues,
     specs,
     activeRules,
+    activeQuick,
     mode,
     only,
     term,
@@ -402,6 +417,7 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
   };
   function clear() {
     setRules([]);
+    setQuickValues({});
     setGroupValues({});
     setSearch('');
     setTerm('');
@@ -451,7 +467,12 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
           <Rows3 size={15} />
           Row height
         </button>
-        <Diagnostics issues={issues} />
+        <Diagnostics
+          issues={issues}
+          records={filtered}
+          fieldName={reportField?.name}
+          values={reportField ? valueIndexes.get(reportField.id) : undefined}
+        />
         <span className="qc-count">
           {filtered.length.toLocaleString()} {filtered.length === 1 ? 'record' : 'records'}
         </span>
@@ -517,6 +538,21 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
           </section>
         )}
       </header>
+      {quickFields.map((field) => {
+        const labels = valueIndexes.get(field.id)!.labels;
+        const selected = labels.has(quickValues[field.id]) ? quickValues[field.id] : '';
+        const select = (value: string) => setQuickValues((prev) => ({...prev, [field.id]: value}));
+        return (
+          <div className="qc-quick-filter" role="group" aria-label={'Quick filter by ' + field.name} key={field.id}>
+            <strong>{field.name}</strong>
+            <button type="button" aria-pressed={!selected} onClick={() => select('')}>All</button>
+            {[...labels].map(([value, label]) => (
+              <button type="button" key={value} aria-pressed={selected === value}
+                onClick={() => select(selected === value ? '' : value)}>{label}</button>
+            ))}
+          </div>
+        );
+      })}
       {filtered.length ? (
         <Grid
           table={table}

@@ -14,15 +14,17 @@ it('builds the copy-base panel from the selected table and returns mapped values
   const define = (definition: DefineCustomPropertyOptions) => {
     definitions.push(definition);
     if (definition.key === 'sourceTable') return table;
-    if (definition.key === 'col50' || definition.key === 'val05') return mapped;
+    if (definition.key === 'col50' || ['val05', 'quickFilter1', 'issueReportGroup'].includes(definition.key)) return mapped;
     return definition.defaultValue ?? null;
   };
   // Stand-ins for SDK models at the builder boundary, never used in the extension.
   const values = properties(define as DefineCustomPropertyFunction);
-  expect(definitions).toHaveLength(60);
-  expect(new Set(definitions.map(item => item.key)).size).toBe(60);
+  expect(definitions).toHaveLength(63);
+  expect(new Set(definitions.map(item => item.key)).size).toBe(63);
   expect(values.columns.at(-1)).toBe(mapped);
   expect(values.validations.at(-1)).toBe(mapped);
+  expect(values.quickFilters).toEqual([mapped, null]);
+  expect(values.reportGroup).toBe(mapped);
   expect(values.primary).toBe(table.primaryField);
   expect(values.rowHeight).toBe('short');
   const predicates = definitions.flatMap(item => {

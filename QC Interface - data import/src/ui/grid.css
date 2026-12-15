@@ -471,3 +471,31 @@ body {
 .qc-summary-primary,.qc-summary-gutter { background:var(--head); z-index:1; }
 .qc-summary-gutter { left:0; }
 .qc-row-total { flex:none; padding:5px 12px; border-top:1px solid var(--line); color:var(--muted); font-variant-numeric:tabular-nums; }
+
+.qc-quick-filter {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  padding: 5px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+.qc-quick-filter strong { margin-right: 4px; }
+.qc-quick-filter strong, .qc-quick-filter button { flex: none; white-space: nowrap; }
+.qc-quick-filter button {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.qc-quick-filter button:hover { background: var(--hover); }
+.qc-quick-filter button[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+}
+.qc-report-group h3 { margin: 10px 0 3px; font-size: inherit; }

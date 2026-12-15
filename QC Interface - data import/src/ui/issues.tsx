@@ -1,26 +1,55 @@
-import React, {useLayoutEffect, useRef, useState} from 'react';
+import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {type Message, type validationCache} from '../logic/validation';
+import type {FieldValues} from '../logic/field-values';
+import {groupedIssueReport, type Message, type validationCache} from '../logic/validation';
 export type Issues = ReturnType<ReturnType<typeof validationCache>>;
 
-export function Diagnostics({issues}: {issues: Issues}) {
+function IssueCounts({summary}: {summary: Issues['summary']}) {
+  return (
+    <ul>
+      {summary.map((item) => (
+        <li key={JSON.stringify([item.field, item.message])}>
+          {item.field} – {item.message} – {item.rows.toLocaleString()} {item.rows === 1 ? 'row' : 'rows'}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Diagnostics({issues, records, fieldName, values}: {
+  issues: Issues;
+  records: {id: string}[];
+  fieldName?: string;
+  values?: FieldValues;
+}) {
+  const [open, setOpen] = useState(false);
+  const groups = useMemo(() => open && values ? groupedIssueReport(records, issues.byId, values) : [],
+    [open, records, issues.byId, values]);
   return (
     issues.count > 0 && (
-      <details className="qc-diagnostics">
+      <details className="qc-diagnostics" onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary aria-label="Validation diagnostics">⚠</summary>
         <div className="qc-panel">
-          <strong>Validation issues across all rows</strong>
-          <ul>
-            {issues.summary.map((item) => (
-              <li key={JSON.stringify([item.field, item.message])}>
-                {item.field} – {item.message} – {item.rows.toLocaleString()}{' '}
-                {item.rows === 1 ? 'row' : 'rows'}
-              </li>
-            ))}
-          </ul>
+          {values ? (
+            <>
+              <strong>Validation issues by {fieldName}</strong>
+              {groups.map((group) => (
+                <section key={group.key} className="qc-report-group">
+                  <h3>{group.label} · {group.rows.toLocaleString()} {group.rows === 1 ? 'row' : 'rows'} with issues</h3>
+                  <IssueCounts summary={group.summary} />
+                </section>
+              ))}
+              {!groups.length && <p>No issues in the filtered rows.</p>}
+            </>
+          ) : (
+            <>
+              <strong>Validation issues across all rows</strong>
+              <IssueCounts summary={issues.summary} />
+            </>
+          )}
           {issues.diagnostics.size > 0 && (
             <details>
-              <summary>Unmatched validation tags</summary>
+              <summary>{values ? 'Unmatched validation tags across all rows' : 'Unmatched validation tags'}</summary>
               <ul>
                 {[...issues.diagnostics.values()].map((item) => (
                   <li key={item.tag}>

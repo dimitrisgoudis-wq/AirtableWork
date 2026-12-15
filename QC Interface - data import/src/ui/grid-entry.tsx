@@ -20,6 +20,8 @@ function TableGrid({
   fields,
   validations,
   defaults,
+  quickFields,
+  reportField,
   rowHeight,
 }: {
   table: Table;
@@ -27,6 +29,8 @@ function TableGrid({
   fields: Field[];
   validations: Field[];
   defaults: (Field | null)[];
+  quickFields: Field[];
+  reportField: Field | null;
   rowHeight: string;
 }) {
   const records = useRecords(table, {fields});
@@ -42,6 +46,8 @@ function TableGrid({
       table={table}
       columns={columns}
       defaults={defaults}
+      quickFields={quickFields}
+      reportField={reportField}
       height={rowHeight}
       records={records.slice()}
       issues={issues}
@@ -52,9 +58,9 @@ function TableGrid({
 function App() {
   const {colorScheme} = useColorScheme();
   const {value, errorState} = useDefineCustomProperties((_base, define) => properties(define));
-  const {table, primary, columns: slots, validations, groups, rowHeight} = value;
+  const {table, primary, columns: slots, validations, groups, quickFilters, reportGroup, rowHeight} = value;
   const columns = uniqueFields([primary, ...slots]);
-  const fields = uniqueFields([...columns, ...validations, ...groups]);
+  const fields = uniqueFields([...columns, ...validations, ...groups, ...quickFilters, reportGroup]);
   return (
     <main
       className="qc-grid"
@@ -92,6 +98,8 @@ function App() {
             fields={fields}
             validations={uniqueFields(validations)}
             defaults={groups}
+            quickFields={uniqueFields(quickFilters)}
+            reportField={reportGroup}
             rowHeight={rowHeight}
           />
         </Suspense>

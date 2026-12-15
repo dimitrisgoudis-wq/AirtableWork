@@ -13,7 +13,9 @@ export function properties(define: DefineCustomPropertyFunction) {
   }));
   const primary = pick('primaryCol', 'Frozen column') ?? table?.primaryField ?? null;
   const groups = [pick('group1Default', 'First group'), pick('group2Default', 'Second group')];
+  const quickFilters = [pick('quickFilter1', 'Quick filter 1'), pick('quickFilter2', 'Quick filter 2')];
+  const reportGroup = pick('issueReportGroup', 'Group issue report by');
   const rowHeight = define({key: 'rowHeight', type: 'enum', label: 'Row height', defaultValue: 'short',
     possibleValues: ['short', 'medium', 'tall'].map(value => ({value, label: value}))});
-  return {table, columns, validations, primary, groups, rowHeight};
+  return {table, columns, validations, primary, groups, quickFilters, reportGroup, rowHeight};
 }

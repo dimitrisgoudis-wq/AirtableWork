@@ -102,6 +102,31 @@ try {
   assert.equal(await page.locator('.qc-count').innerText(), '20 records');
   await button('20 rows with issues').click();
 
+  await configure({quick: true});
+  const quickOption = (field, name) => page.getByRole('group', {name: 'Quick filter by ' + field})
+    .getByRole('button', {name, exact: true});
+  await quickOption('Field 9', 'One').click();
+  assert.equal(await page.locator('.qc-count').innerText(), '1,000 records');
+  await quickOption('Field 11', 'Linked 0').click();
+  assert.equal(await page.locator('.qc-count').innerText(), '500 records');
+  assert.equal(await page.evaluate(() => fixture.loaded), 54);
+  await page.getByLabel('Validation diagnostics').click();
+  await visible(page.getByText('Validation issues by Region'));
+  const north = page.locator('.qc-report-group').filter({has: page.getByRole('heading', {name: 'North · 19 rows with issues'})});
+  await visible(north.getByText('Field 4 – Check amount – 19 rows', {exact: true}));
+  await visible(page.getByRole('heading', {name: 'West · 9 rows with issues'}));
+  await visible(page.getByRole('heading', {name: '(Empty) · 1 row with issues'}));
+  await quickOption('Field 11', 'Linked 2').click();
+  await visible(page.getByText('No issues in the filtered rows.'));
+  await quickOption('Field 9', 'Two').click();
+  await button('Clear filters').click();
+  assert.equal(await page.locator('.qc-count').innerText(), '2,000 records');
+  await page.getByLabel('Validation diagnostics').click();
+  await quickOption('Field 9', 'One').click();
+  await quickOption('Field 9', 'One').click();
+  assert.equal(await quickOption('Field 9', 'All').getAttribute('aria-pressed'), 'true');
+  await configure({quick: false});
+
   await button('Search').click();
   await page.getByLabel('Search visible columns').fill('r1999 field 1');
   await page.waitForFunction(() => document.querySelector('.qc-count').textContent === '1 record');

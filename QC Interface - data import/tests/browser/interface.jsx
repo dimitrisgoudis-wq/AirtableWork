@@ -64,6 +64,10 @@ const mutations = new Map();
 function read(index, id) {
   const key = index + '/' + id;
   if (mutations.has(key)) return mutations.get(key);
+  if (id === 'report') return index === 0 ? [] : [
+    {linkedRecordId: 'a', value: 'North'}, {linkedRecordId: 'b', value: 'North'},
+    {linkedRecordId: 'c', value: index % 200 === 0 ? 'West' : 'North'},
+  ];
   if (id === 'v1')
     return index === 0 && !mutations.has('0/f0') ? '⚠️ [Field 1] Missing cost\n[Unmapped] Follow up' : null;
   if (id === 'v2')
@@ -139,6 +143,10 @@ export function initializeBlock({interface: app}) {
 export function useDefineCustomProperties(callback) {
   function define({key}) {
     if (key === 'sourceTable') return fixture.configured ? table : null;
+    if (fixture.quick && key === 'quickFilter1') return fields[8];
+    if (fixture.quick && key === 'quickFilter2') return fields[10];
+    if (fixture.quick && key === 'issueReportGroup')
+      return {id: 'report', name: 'Region', config: {type: 'MULTIPLE_LOOKUP_VALUES', options: {}}};
     if (key === 'rowHeight') return fixture.height;
     if (key.startsWith('col') && (key !== 'col50' || fixture.last)) return fields[Number(key.slice(3)) - 1];
     if (key.startsWith('val')) return sources[Number(key.slice(3)) - 1] ?? null;

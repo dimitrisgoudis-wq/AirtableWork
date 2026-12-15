@@ -1,3 +1,5 @@
+import type {FieldValues} from './field-values';
+
 export type NamedField = {id: string; name: string};
 type Reader = {getCellValue(id: string): unknown};
 export type Message = {text: string; sources: string[]};
@@ -92,6 +94,39 @@ export function parseValidation(record: Reader, validationFields: NamedField[], 
   );
 }
 
+type SummaryCounts = Map<string, IssueLabel & {rows: number}>;
+
+function addIssues(summary: SummaryCounts, validation: Validation) {
+  for (const [key, issue] of validation.issueLabels) {
+    const previous = summary.get(key);
+    if (previous) previous.rows++;
+    else summary.set(key, {...issue, rows: 1});
+  }
+}
+
+function sortedIssues(summary: SummaryCounts) {
+  return [...summary.values()].sort(
+    (a, b) => b.rows - a.rows || a.field.localeCompare(b.field) || a.message.localeCompare(b.message),
+  );
+}
+
+export function groupedIssueReport(records: {id: string}[], issues: Map<string, Validation>, values: FieldValues) {
+  const groups = new Map<string, {label: string; rows: number; counts: SummaryCounts}>();
+  for (const record of records) {
+    const validation = issues.get(record.id);
+    if (!validation?.issueLabels.size) continue;
+    for (const key of values.byRecord.get(record.id) ?? []) {
+      const group = groups.get(key) ?? {label: values.labels.get(key)!, rows: 0, counts: new Map()};
+      group.rows++;
+      addIssues(group.counts, validation);
+      groups.set(key, group);
+    }
+  }
+  return [...groups].map(([key, group]) => ({
+    key, label: group.label, rows: group.rows, summary: sortedIssues(group.counts),
+  })).sort((a, b) => a.label.localeCompare(b.label, undefined, {numeric: true}));
+}
+
 /** Isolated per table and property configuration. Discard entries for removed records. */
 export function validationCache(fields: NamedField[], columns: NamedField[]) {
   const mapped = names(columns);
@@ -112,11 +147,7 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
       next.set(record.id, entry);
       byId.set(record.id, entry.result);
       if (entry.result.details.size) count++;
-      for (const [key, issue] of entry.result.issueLabels) {
-        const previous = summary.get(key);
-        if (previous) previous.rows++;
-        else summary.set(key, {...issue, rows: 1});
-      }
+      addIssues(summary, entry.result);
       for (const tag of entry.result.unmatchedTags) {
         const group = diagnostics.get(tag) ?? {tag, rows: 0, sources: new Map<string, number>()};
         group.rows++;
@@ -130,9 +161,7 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
       byId,
       diagnostics,
       count,
-      summary: [...summary.values()].sort(
-        (a, b) => b.rows - a.rows || a.field.localeCompare(b.field) || a.message.localeCompare(b.message),
-      ),
+      summary: sortedIssues(summary),
     };
   };
 }
