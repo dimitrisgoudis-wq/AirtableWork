@@ -134,6 +134,7 @@ type EditingProps = {
   children: React.ReactNode;
   position: React.CSSProperties;
   index: number;
+  rowIssues: boolean;
   issue: boolean;
   described: boolean;
 };
@@ -148,6 +149,7 @@ export function EditableCell({
   children,
   position,
   index,
+  rowIssues,
   issue,
   described,
 }: EditingProps) {
@@ -203,6 +205,7 @@ export function EditableCell({
       data-field={field.id}
       aria-readonly={!allowed()}
       data-record={record.id}
+      data-row-issues={rowIssues && draft === null ? '' : undefined}
       data-issue={issue ? field.id : undefined}
       aria-describedby={described ? 'qc-issue-tip' : undefined}
       aria-busy={pending !== undefined}

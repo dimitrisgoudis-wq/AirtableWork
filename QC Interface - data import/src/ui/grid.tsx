@@ -1,4 +1,4 @@
-import React, {Component, memo, useLayoutEffect, useRef, useState} from 'react';
+import React, {Component, memo, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {CellRenderer, expandRecord, useWatchable} from '@airtable/blocks/interface/ui';
 import type {Table, Field, Record as AirtableRecord} from '@airtable/blocks/interface/models';
 import {EditableCell, type editSession} from './editing';
@@ -155,11 +155,22 @@ export function Grid({
     return () => observer.disconnect();
   }, []);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const inspect = (target: EventTarget | null) =>
-    setAnchor(target instanceof Element ? target.closest<HTMLElement>('[data-issue]') : null);
-  const messages = anchor?.isConnected
-    ? issues.byId.get(anchor.dataset.record ?? '')?.details.get(anchor.dataset.issue ?? '')
-    : null;
+  const inspect = (target: EventTarget | null) => {
+    if (target instanceof Element && target.closest('#qc-issue-tip')) return;
+    setAnchor(target instanceof Element ? target.closest<HTMLElement>('[data-row-issues], [data-issue]') : null);
+  };
+  const details = anchor?.isConnected ? issues.byId.get(anchor.dataset.record ?? '')?.details : undefined;
+  const messages = useMemo(() => {
+    if (!details || !anchor || !details.size) return;
+    if (!anchor.hasAttribute('data-row-issues')) return details.get(anchor.dataset.issue ?? '');
+    const names = new Map(columns.map((field) => [field.id, field.name]));
+    return [...details].flatMap(([id, entries]) =>
+      entries.map(({text, sources}) => ({
+        text: id ? names.get(id) + ' – ' + (text || '(no message supplied)') : text,
+        sources,
+      })),
+    );
+  }, [details, anchor, columns]);
   const widths = columns.map((field) => customWidths[field.id] ?? fieldPresentation(field.type)[1]);
   const {visible, total} = columnWindow(widths, scroll.left, size.width);
   const {first, end} = rowWindow(rows.length, scroll.top, size.height, rowHeight);
@@ -322,26 +333,36 @@ export function Grid({
               );
             }
             const {record, number} = item;
+            const validation = issues.byId.get(record.id);
+            const hasIssues = !!validation?.details.size;
+            const inspectingRow = anchor?.dataset.record === record.id;
             return (
               <div
                 key={record.id}
                 role="row"
                 aria-rowindex={first + offset + 2}
-                className="qc-row qc-data"
+                className={'qc-row qc-data' + (hasIssues ? ' qc-has-issues' : '')}
                 style={{height: rowHeight}}
               >
-                <div role="rowheader" className="qc-cell qc-gutter" style={{width: GUTTER}}>
+                <div
+                  role="rowheader"
+                  className="qc-cell qc-gutter"
+                  style={{width: GUTTER}}
+                  data-row-issues={hasIssues ? '' : undefined}
+                  data-record={record.id}
+                  aria-describedby={inspectingRow && anchor.getAttribute('role') === 'rowheader' ? 'qc-issue-tip' : undefined}
+                >
                   <span>{number}</span>
-                  {!!issues.byId.get(record.id)?.rowIssues.length && (
+                  {!!validation?.rowIssues.length && (
                     <span
                       className="qc-dot"
                       tabIndex={0}
                       role="img"
                       aria-label="Row issues"
-                      data-issue=""
+                      data-row-issues=""
                       data-record={record.id}
                       aria-describedby={
-                        anchor?.dataset.record === record.id && anchor.dataset.issue === ''
+                        inspectingRow && anchor.classList.contains('qc-dot')
                           ? 'qc-issue-tip'
                           : undefined
                       }
@@ -368,9 +389,10 @@ export function Grid({
                     index={pos.index}
                     record={record}
                     field={columns[pos.index]}
-                    issue={!!issues.byId.get(record.id)?.cellIssues.has(columns[pos.index].id)}
+                    rowIssues={pos.index === 0 && hasIssues}
+                    issue={!!validation?.cellIssues.has(columns[pos.index].id)}
                     described={
-                      anchor?.dataset.record === record.id && anchor.dataset.issue === columns[pos.index].id
+                      inspectingRow && anchor.dataset.field === columns[pos.index].id
                     }
                   >
                     <Cell record={record} field={columns[pos.index]} wrap={rowHeight > 32} />

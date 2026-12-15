@@ -57,7 +57,7 @@ export function IssueTip({anchor, messages}: {anchor: HTMLElement; messages: Mes
           4,
           Math.min(
             innerHeight - tip.offsetHeight - 4,
-            above ? rect.top - tip.offsetHeight - 6 : rect.bottom + 6,
+            above ? rect.top - tip.offsetHeight : rect.bottom,
           ),
         ),
         left: Math.max(4, Math.min(innerWidth - tip.offsetWidth - 4, rect.left)),

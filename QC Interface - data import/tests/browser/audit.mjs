@@ -64,14 +64,29 @@ try {
   const liveCells = await page.getByRole('gridcell').count();
   assert(liveCells < 400);
   assert.equal(await page.evaluate(() => fixture.loaded), 53);
+  const tip = page.getByRole('tooltip');
+  async function checkRowTint() {
+    const background = (el) => el.evaluate((node) => getComputedStyle(node).backgroundColor);
+    const row = cell(0, 0).locator('..');
+    const tint = await background(row);
+    assert.equal(await background(row.getByRole('rowheader')), tint);
+    assert.equal(await background(cell(0, 1)), tint);
+    assert.notEqual(await background(cell(0, 3)), tint);
+    assert.notEqual(await background(cell(1, 1)), tint);
+  }
   await cell(0, 0).hover();
-  await visible(page.getByRole('tooltip'));
-  assert.match(
-    await page.getByRole('tooltip').innerText(),
-    /Missing cost.*\nfrom Cost validation, Event validation/s,
-  );
+  await checkRowTint();
+  await visible(tip);
+  assert.equal(await tip.getByRole('listitem').count(), 3);
+  assert.match(await tip.innerText(), /Field 1 – Missing cost\nfrom Cost validation, Event validation/);
+  assert.match(await tip.innerText(), /Field 4 – Check amount/);
+  assert.match(await tip.innerText(), /\[Unmapped\] Follow up/);
+  await cell(0, 3).focus();
+  assert.equal(await tip.getByRole('listitem').count(), 1);
   await page.getByRole('img', {name: 'Row issues'}).first().focus();
-  await visible(page.getByRole('tooltip').getByText('[Unmapped] Follow up', {exact: false}));
+  await visible(tip.getByText('[Unmapped] Follow up', {exact: false}));
+  await cell(1, 0).focus();
+  await tip.waitFor({state: 'detached'});
   await page.getByLabel('Validation diagnostics').click();
   await visible(page.getByText('Field 1 – Missing cost – 1 row', {exact: true}));
   await visible(page.getByText('Field 4 – Check amount – 20 rows', {exact: true}));
@@ -239,6 +254,9 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.dataset.field), 'f0');
   await edit(0, 'Corrected', 'Corrected');
   await page.waitForFunction(() => !document.querySelector('[data-record="r0"][data-issue="f0"]'));
+  await cell(0, 0).focus();
+  await visible(tip.getByText('Field 4 – Check amount', {exact: false}));
+  assert.equal(await tip.getByRole('listitem').count(), 1);
   await page.getByLabel('Validation diagnostics').click();
   assert.equal(await page.getByText('Field 1 – Missing cost – 1 row', {exact: true}).count(), 0);
   await visible(page.getByText('Field 4 – Check amount – 20 rows', {exact: true}));
@@ -301,6 +319,7 @@ try {
   await configure({last: false, dark: true});
   await page.waitForFunction(() => document.querySelector('[role=grid]').ariaColCount === '50');
   assert.equal(await page.locator('.qc-grid').getAttribute('data-theme'), 'dark');
+  await checkRowTint();
   await configure({last: true});
   await button('Row height').click();
   await dialog('Row height').getByLabel('Row height').selectOption('tall');

@@ -87,6 +87,10 @@ body {
 .qc-data:hover {
   background: var(--hover);
 }
+/* Two tint steps, each halfway from the previous shade to the grid surface. */
+.qc-data.qc-has-issues {
+  background: color-mix(in srgb, var(--issue-bg) 25%, var(--bg));
+}
 .qc-cell {
   height: 100%;
   flex: none;
@@ -154,7 +158,7 @@ body {
   display: grid;
   place-items: center;
   color: var(--muted);
-  background: var(--bg);
+  background: inherit;
   border: 0;
   position: absolute;
   right: 0;
@@ -209,7 +213,6 @@ body {
   padding: 8px 12px;
   font: 12px/1.4 system-ui;
   border-radius: 5px;
-  pointer-events: none;
   overflow-wrap: anywhere;
 }
 .qc-tip::before {
@@ -233,7 +236,8 @@ body {
 }
 .qc-tip ul {
   max-height: calc(100vh - 32px);
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .qc-tip small,
 .qc-panel small {
