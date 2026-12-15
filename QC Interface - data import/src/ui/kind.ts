@@ -1,14 +1,27 @@
 import {FieldType, type Field} from '@airtable/blocks/interface/models';
 import type {Kind} from '../logic/query';
 
+const numericTypes = new Set<FieldType>([
+  FieldType.NUMBER, FieldType.CURRENCY, FieldType.PERCENT, FieldType.COUNT,
+  FieldType.DURATION, FieldType.RATING, FieldType.AUTO_NUMBER,
+]);
+
 export function resultConfig(field: Field) {
-  const config = field.config;
-  if (config.type === FieldType.FORMULA || config.type === FieldType.ROLLUP)
-    return config.options.result ?? config;
-  return config;
+  let config = field.config;
+  let lookup: typeof config | undefined;
+  while (config.type === FieldType.FORMULA || config.type === FieldType.ROLLUP ||
+         config.type === FieldType.MULTIPLE_LOOKUP_VALUES) {
+    if (config.type === FieldType.MULTIPLE_LOOKUP_VALUES) lookup ??= config;
+    if (!config.options.result) break;
+    config = config.options.result;
+  }
+  // Other lookup types keep their list-based display and filtering.
+  return lookup && !numericTypes.has(config.type) ? lookup : config;
 }
 export function kind(field: Field): Kind {
-  switch (resultConfig(field).type) {
+  const type = resultConfig(field).type;
+  if (numericTypes.has(type)) return 'number';
+  switch (type) {
     case FieldType.MULTIPLE_SELECTS:
     case FieldType.SINGLE_SELECT:
       return 'select';
@@ -19,14 +32,6 @@ export function kind(field: Field): Kind {
     case FieldType.CREATED_TIME:
     case FieldType.LAST_MODIFIED_TIME:
       return 'date';
-    case FieldType.NUMBER:
-    case FieldType.CURRENCY:
-    case FieldType.PERCENT:
-    case FieldType.COUNT:
-    case FieldType.DURATION:
-    case FieldType.RATING:
-    case FieldType.AUTO_NUMBER:
-      return 'number';
     case FieldType.MULTIPLE_RECORD_LINKS:
       return 'linkedRecord';
     case FieldType.MULTIPLE_LOOKUP_VALUES:

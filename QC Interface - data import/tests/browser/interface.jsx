@@ -49,6 +49,7 @@ const fields = Array.from({length: 50}, (_, i) => {
     config: {
       type,
       options: {
+        ...(i === 13 && {isValid: true, result: {type: 'CURRENCY', options: {precision: 2, symbol: '€'}}}),
         choices: choiceList,
         get prefersSingleRecordLink() {
           return fixture.singleLink;
@@ -71,6 +72,8 @@ function read(index, id) {
       : [];
   if (id === 'v3') return index % 100 === 0 ? '⚠ [Field 4] Check amount' : null;
   switch (id) {
+    case 'f13':
+      return [{linkedRecordId: 'a', value: index}, {linkedRecordId: 'b', value: 1}];
     case 'f1':
       return index === 0 ? '#ERROR' : 'OK';
     case 'f3':

@@ -113,3 +113,23 @@ it('counts distinct nonblank text per column at both group levels and across the
   expect(groups.find((group) => group.depth === 1 && group.label === 'A')?.unique.get('f')).toBe(1);
   expect(uniqueTextCounts([], ['f']).get('f')).toBe(0);
 });
+
+it('uses numeric lookup totals for filters, sorting and sums, preserving empty and zero', () => {
+  const rows = [
+    row('blank', [{value: null}, {value: '25'}]),
+    row('zero', [{value: 0}]),
+    row('negative', [{value: -2}]),
+    row('multi', [{value: [2, 1]}, {value: -0.5}]),
+    row('empty', []),
+  ];
+  const fields = new Map([['f', {id: 'f', kind: 'number' as const, percent: true}]]);
+  const filter = (op: string, value: string[]) =>
+    applyFilters(rows, fields, [{id: 'rule', field: 'f', op, value}], 'AND').map((r) => r.id);
+  expect(filter('=', ['250'])).toEqual(['multi']);
+  expect(filter('=', ['0'])).toEqual(['zero']);
+  expect(filter('is empty', [])).toEqual(['blank', 'empty']);
+  expect(sortRecords(rows, [{field: 'f', desc: false}], fields).map((r) => r.id))
+    .toEqual(['negative', 'zero', 'multi', 'blank', 'empty']);
+  const grouped = groupRecords(rows, [{field: 'team', desc: false}], () => false, new Set(), ['f']);
+  expect(grouped.visible[0]).toMatchObject({group: {sums: new Map([['f', 0.5]])}});
+});

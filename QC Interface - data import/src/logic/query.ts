@@ -43,8 +43,28 @@ export function linkedChoices(rows: DataRow[], field: string) {
   return [...links].map(([id, name]) => ({id, name})).sort((a, b) => collator.compare(a.name, b.name));
 }
 
+// A numeric lookup may contain several linked records, each with a wrapped cell value.
+function numericTotal(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (Array.isArray(raw)) {
+    let total: number | null = null;
+    for (const entry of raw) {
+      const value = numericTotal(entry);
+      if (value !== null) total = (total ?? 0) + value;
+    }
+    return total;
+  }
+  if (raw && typeof raw === 'object' && 'value' in raw) return numericTotal(raw.value);
+  return null;
+}
+
+function queryValue(row: DataRow, id: string, field?: QueryField) {
+  const raw = row.getCellValue(id);
+  return field?.kind === 'number' ? numericTotal(raw) : raw;
+}
+
 function matches(row: DataRow, field: QueryField, rule: Rule) {
-  const raw = row.getCellValue(field.id);
+  const raw = queryValue(row, field.id, field);
   if (rule.op === 'is empty') return empty(raw);
   if (rule.op === 'is not empty') return !empty(raw);
   if (field.kind === 'checkbox') return (raw === true) === (rule.op === 'is checked');
@@ -116,12 +136,13 @@ export function applyFilters<T extends DataRow>(
   );
 }
 
-export function sortRecords<T extends DataRow>(rows: T[], orders: Order[]): T[] {
+export function sortRecords<T extends DataRow>(rows: T[], orders: Order[], fields?: Map<string, QueryField>): T[] {
   if (!orders.length) return rows;
   return [...rows].sort((a, b) => {
     for (const {field, desc} of orders) {
-      const left = a.getCellValue(field),
-        right = b.getCellValue(field);
+      const spec = fields?.get(field);
+      const left = queryValue(a, field, spec),
+        right = queryValue(b, field, spec);
       if (empty(left) !== empty(right)) return empty(left) ? 1 : -1;
       if (empty(left)) continue;
       const diff =
@@ -200,8 +221,7 @@ export function groupRecords<T extends DataRow>(
         for (const id of numericFields) {
           let sum = 0;
           for (const row of members) {
-            const value = row.getCellValue(id);
-            if (typeof value === 'number' && Number.isFinite(value)) sum += value;
+            sum += numericTotal(row.getCellValue(id)) ?? 0;
           }
           sums.set(id, sum);
         }

@@ -114,6 +114,11 @@ try {
   await page.getByLabel('Filter operator').selectOption('≥');
   await page.getByLabel('Filter value').fill('1999');
   await visible(cell(1999, 0));
+  await page.getByLabel('Filter field', {exact: true}).selectOption('f13');
+  await page.getByLabel('Filter operator').selectOption('=');
+  await page.getByLabel('Filter value').fill('2000');
+  await visible(cell(1999, 0));
+  assert.equal(await page.locator('.qc-count').innerText(), '1 record');
   for (const [field, option, count] of [
     ['f8', 'One', '1,000 records'],
     ['f9', 'Two', '2,000 records'],
@@ -149,6 +154,12 @@ try {
   assert.equal(await page.getByLabel('Total rows', {exact: true}).innerText(), '500 of 2,000 rows');
   assert.equal(await footer.getByLabel('Unique values in Field 1', {exact: true}).innerText(), '500 unique');
   assert.equal(await page.getByLabel('Sum of Field 4', {exact: true}).first().innerText(), '500,500');
+  const viewport = page.locator('.qc-viewport');
+  await viewport.evaluate((el) => { el.scrollLeft = 1800; });
+  const lookupSum = page.getByLabel('Sum of Field 14', {exact: true}).first();
+  await visible(lookupSum);
+  assert.equal(await lookupSum.innerText(), '€501,000.00');
+  await viewport.evaluate((el) => { el.scrollLeft = 0; });
   await page.getByLabel('Group value 2').selectOption('');
   await page.getByLabel('Group value 1').selectOption('');
   assert.equal(

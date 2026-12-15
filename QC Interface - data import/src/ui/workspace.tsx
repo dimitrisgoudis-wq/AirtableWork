@@ -363,7 +363,7 @@ export function Workspace({table, columns, defaults, height, records, issues}: P
         (!only || !!issues.byId.get(r.id)?.details.size) &&
         (!term || columns.some((f) => r.getCellValueAsString(f.id).toLocaleLowerCase().includes(term))),
     );
-    return sortRecords(matching, validSort);
+    return sortRecords(matching, validSort, specs);
   }, [
     records,
     issues,
