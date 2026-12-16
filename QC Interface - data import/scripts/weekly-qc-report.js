@@ -18,6 +18,9 @@ const C = {
   runKey: "",
 };
 
+// Set to true to check field mappings without reading or writing report records.
+const CHECK_MAPPINGS_ONLY = false;
+
 function validationText(value) {
   if (value == null) return "";
   if (Array.isArray(value)) return value.map(validationText).join("\n");
@@ -47,13 +50,18 @@ function departmentsFor(record, field) {
 }
 
 async function main() {
+  console.log("[QC mapping v2] " + (CHECK_MAPPINGS_ONLY ? "Mapping check only" : "Weekly snapshot"));
   const src = base.getTable(C.source);
   const dst = base.getTable(C.destination);
+  console.log('[QC mapping] Source table "' + src.name + '"; destination table "' + dst.name + '".');
   if (src.id === dst.id) throw Error("Choose separate source and report tables.");
   const dep = src.getField(C.department);
   if (C.validations.length !== 3 || C.validations.some(name => !name))
     throw Error("Map all three source validation fields.");
   const checks = C.validations.map(name => src.getField(name));
+  console.log('[QC mapping] department → "' + dep.name + '"; actual=' + dep.type);
+  checks.forEach((f, index) => console.log('[QC mapping] validation ' + (index + 1) +
+    ' → "' + f.name + '"; actual=' + f.type + '; expected=formula, lookup or rollup'));
   if (new Set(checks.map(f => f.id)).size !== 3 ||
       checks.some(f => !["formula", "rollup", "multipleLookupValues"].includes(f.type)))
     throw Error("Map three distinct formula, lookup or rollup fields as in the interface.");
@@ -70,16 +78,25 @@ async function main() {
     ["outId", id, ["number"], "Number"],
   ];
   if (key) mappings.push(["runKey", key, ["singleLineText"], "Single line text"]);
+  else console.log("[QC mapping] runKey is unused.");
   const errors = [];
   const used = new Map();
   for (const [setting, mapped, types, expected] of mappings) {
     const label = setting + ' → "' + mapped.name + '"';
+    console.log("[QC mapping] " + label + "; actual=" + mapped.type +
+      "; expected=" + expected + "; computed=" + Boolean(mapped.isComputed));
     if (used.has(mapped.id)) errors.push(label + " also maps to " + used.get(mapped.id) + ". Choose separate fields.");
     used.set(mapped.id, setting);
     if (mapped.isComputed || !types.includes(mapped.type))
       errors.push(label + " has type " + mapped.type + ". Expected an editable " + expected + " field.");
   }
+  for (const error of errors) console.log("[QC mapping] ERROR " + error);
   if (errors.length) throw Error('Check the mappings in report table "' + dst.name + '":\n' + errors.join("\n"));
+
+  if (CHECK_MAPPINGS_ONLY) {
+    console.log("[QC mapping] Mappings passed. Mapping check complete.");
+    return;
+  }
 
   let week = "";
   if (key) {

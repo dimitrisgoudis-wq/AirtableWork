@@ -18,7 +18,7 @@ function record(values: Values, index: number) {
 function fixture(rows: Values[], history: Values[] = []) {
   const records = rows.map(record);
   const fields = [dep, cost, field('Hidden'), ...checks];
-  const src = {id: 'src', fields, getField: (n: string) => fields.find(f => f.name === n)!,
+  const src = {id: 'src', name: 'Cost Items', fields, getField: (n: string) => fields.find(f => f.name === n)!,
     selectRecordsAsync: vi.fn(async () => ({records}))};
   const dst = {id: 'dst', name: 'Report destination', getField: (n: string) => out.find(f => f.name === n)!,
     selectRecordsAsync: async () => ({records: history.map(record)}),
@@ -28,13 +28,15 @@ function fixture(rows: Values[], history: Values[] = []) {
     })};
   const configured = script.replace('"YOUR VALIDATION 1", "YOUR VALIDATION 2", "YOUR VALIDATION 3"',
     checks.map(f => JSON.stringify(f.name)).join(', ')).replace('gridColumns: null', 'gridColumns: ["Actual Cost"]');
-  async function run(withMarker = false) {
+  const log = vi.fn();
+  async function run(withMarker = false, mappingsOnly = false) {
+    const mode = configured.replace('CHECK_MAPPINGS_ONLY = false', 'CHECK_MAPPINGS_ONLY = ' + mappingsOnly);
     await new Function('base', 'input', 'console', 'return (async () => {' +
-      (withMarker ? configured.replace('runKey: ""', 'runKey: "Snapshot run"') : configured) + '})();')(
+      (withMarker ? mode.replace('runKey: ""', 'runKey: "Snapshot run"') : mode) + '})();')(
       {getTable: (n: string) => n === 'Cost Items' ? src : dst},
-      {config: () => ({scheduledAt: '2026-03-03T06:00:00Z'})}, {log() {}});
+      {config: () => ({scheduledAt: '2026-03-03T06:00:00Z'})}, {log});
   }
-  return {records, src, dst, history, run};
+  return {records, src, dst, history, run, log};
 }
 
 it('writes the same five values per record as the unfiltered grouped interface report', async () => {
@@ -77,7 +79,7 @@ it('skips an issue-free table and resumes a partial weekly snapshot without dupl
 });
 
 it('identifies each invalid destination mapping, including the optional marker, before writing', async () => {
-  const {dst, run} = fixture([{'Check 0': 'Missing'}]);
+  const {dst, run, log} = fixture([{'Check 0': 'Missing'}]);
   const original = dst.getField;
   dst.getField = (name) => {
     const mapped = original(name);
@@ -86,5 +88,19 @@ it('identifies each invalid destination mapping, including the optional marker, 
     return mapped;
   };
   await expect(run(true)).rejects.toThrow(/Report destination[\s\S]*outId → "Snapshot ID" has type singleLineText.*Number[\s\S]*runKey → "Snapshot run" has type number.*Single line text/);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('[QC mapping] ERROR outId → "Snapshot ID"'));
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('[QC mapping] ERROR runKey → "Snapshot run"'));
+  expect(dst.createRecordsAsync).not.toHaveBeenCalled();
+});
+
+it('logs the mapped schema and exits before reading records in mapping-check mode', async () => {
+  const {src, dst, run, log} = fixture([{'Check 0': 'private cell value'}]);
+  const historyRead = vi.spyOn(dst, 'selectRecordsAsync');
+  await run(false, true);
+  expect(log).toHaveBeenCalledWith('[QC mapping v2] Mapping check only');
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('validation 3 → "Check 2"; actual=rollup'));
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('outCount → "Number of rows with problem"; actual=number'));
+  expect(src.selectRecordsAsync).not.toHaveBeenCalled();
+  expect(historyRead).not.toHaveBeenCalled();
   expect(dst.createRecordsAsync).not.toHaveBeenCalled();
 });
