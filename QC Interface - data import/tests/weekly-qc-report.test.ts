@@ -29,14 +29,16 @@ function fixture(rows: Values[], history: Values[] = []) {
   const configured = script.replace('"YOUR VALIDATION 1", "YOUR VALIDATION 2", "YOUR VALIDATION 3"',
     checks.map(f => JSON.stringify(f.name)).join(', ')).replace('gridColumns: null', 'gridColumns: ["Actual Cost"]');
   const log = vi.fn();
+  const request = vi.fn(async () => ({ok: true}));
+  const secret: Record<string, string> = {};
   async function run(withMarker = false, mappingsOnly = false) {
     const mode = configured.replace('CHECK_MAPPINGS_ONLY = false', 'CHECK_MAPPINGS_ONLY = ' + mappingsOnly);
-    await new Function('base', 'input', 'console', 'return (async () => {' +
+    await new Function('base', 'input', 'console', 'fetch', 'return (async () => {' +
       (withMarker ? mode.replace('runKey: ""', 'runKey: "Snapshot run"') : mode) + '})();')(
-      {getTable: (n: string) => n === 'Cost Items' ? src : dst},
-      {config: () => ({scheduledAt: '2026-03-03T06:00:00Z'})}, {log});
+      {id: 'base1', getTable: (n: string) => n === 'Cost Items' ? src : dst},
+      {config: () => ({scheduledAt: '2026-03-03T06:00:00Z'}), secret}, {log}, request);
   }
-  return {records, src, dst, history, run, log};
+  return {records, src, dst, history, run, log, request, secret};
 }
 
 it('writes the same five values per record as the unfiltered grouped interface report', async () => {
@@ -97,10 +99,52 @@ it('logs the mapped schema and exits before reading records in mapping-check mod
   const {src, dst, run, log} = fixture([{'Check 0': 'private cell value'}]);
   const historyRead = vi.spyOn(dst, 'selectRecordsAsync');
   await run(false, true);
-  expect(log).toHaveBeenCalledWith('[QC mapping v2] Mapping check only');
+  expect(log).toHaveBeenCalledWith('[QC mapping v3] Mapping check only');
   expect(log).toHaveBeenCalledWith(expect.stringContaining('validation 3 → "Check 2"; actual=rollup'));
   expect(log).toHaveBeenCalledWith(expect.stringContaining('outCount → "Number of rows with problem"; actual=number'));
   expect(src.selectRecordsAsync).not.toHaveBeenCalled();
   expect(historyRead).not.toHaveBeenCalled();
   expect(dst.createRecordsAsync).not.toHaveBeenCalled();
+});
+
+function useSelectDepartment(dst: ReturnType<typeof fixture>['dst']) {
+  const getField = dst.getField;
+  dst.getField = name => name === 'Department' ? {
+    ...getField(name), type: 'singleSelect', options: {choices: [{id: 'dest-finance', name: 'Finance'}]},
+  } : getField(name);
+}
+
+it('checks a single-select mapping and saves the destination choice ID or a blank', async () => {
+  const {dst, run, history, request} = fixture([
+    {Department: {id: 'source-finance', name: 'Finance'}, 'Check 0': 'Missing'},
+    {'Check 0': 'Missing'},
+  ]);
+  useSelectDepartment(dst);
+  await run(false, true);
+  expect(history).toHaveLength(0);
+  await run();
+  expect(history).toHaveLength(2);
+  expect(history.map(r => r.Department)).toEqual(expect.arrayContaining([{id: 'dest-finance'}, undefined]));
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('reports missing choices before writing and typecasts them when a secret is provided', async () => {
+  const rows = Array.from({length: 11}, (_, i) => ({Department: 'New department', 'Check 0': 'Problem ' + i}));
+  const {dst, run, request, secret} = fixture(rows);
+  useSelectDepartment(dst);
+  await expect(run()).rejects.toThrow('Missing choices in "Department": New department');
+  expect(request).not.toHaveBeenCalled();
+  expect(dst.createRecordsAsync).not.toHaveBeenCalled();
+  secret.AIRTABLE_REPORT_TOKEN = 'fixture-token';
+  await run();
+  expect(request).toHaveBeenCalledTimes(2);
+  const calls = request.mock.calls as unknown as [string, {body: string}][];
+  const batches = calls.map(([url, opts]) => {
+    expect(url).toBe('https://api.airtable.com/v0/base1/dst');
+    const body = JSON.parse(opts.body);
+    expect(body.typecast).toBe(true);
+    return body.records;
+  });
+  expect(batches.map(batch => batch.length)).toEqual([10, 1]);
+  expect(batches.flat().every(r => r.fields.Department === 'New department' && r.fields['Snapshot ID'] === 1)).toBe(true);
 });

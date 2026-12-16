@@ -50,7 +50,7 @@ function departmentsFor(record, field) {
 }
 
 async function main() {
-  console.log("[QC mapping v2] " + (CHECK_MAPPINGS_ONLY ? "Mapping check only" : "Weekly snapshot"));
+  console.log("[QC mapping v3] " + (CHECK_MAPPINGS_ONLY ? "Mapping check only" : "Weekly snapshot"));
   const src = base.getTable(C.source);
   const dst = base.getTable(C.destination);
   console.log('[QC mapping] Source table "' + src.name + '"; destination table "' + dst.name + '".');
@@ -71,7 +71,7 @@ async function main() {
   const outputs = [dept, field, issue, count, id, key].filter(Boolean);
   const textTypes = ["singleLineText", "multilineText", "richText"];
   const mappings = [
-    ["outDepartment", dept, textTypes, "Single line text or Long text"],
+    ["outDepartment", dept, [...textTypes, "singleSelect"], "Single select, Single line text or Long text"],
     ["outField", field, textTypes, "Single line text or Long text"],
     ["outIssue", issue, textTypes, "Single line text or Long text"],
     ["outCount", count, ["number"], "Number"],
@@ -183,18 +183,48 @@ async function main() {
   if (expected !== null && (expected !== report.length || fingerprint !== stamp))
     throw Error("Source data or mappings changed since the partial save. Review snapshot " + snapshot);
 
+  const choices = dept.type === "singleSelect"
+    ? new Map(dept.options.choices.map(choice => [choice.name, choice.id])) : null;
+  const missing = new Set();
   const records = [];
   for (const [index, row] of report.entries()) {
     if (saved.has(index + 1)) continue;
     const fields = {[id.id]: snapshot, [count.id]: row.rows};
-    if (row.label !== null) fields[dept.id] = row.label;
+    if (row.label !== null) {
+      fields[dept.id] = row.label;
+      if (choices && !choices.has(row.label)) missing.add(row.label);
+    }
     fields[field.id] = row.name;
     fields[issue.id] = row.message;
     if (key) fields[key.id] = [week, index + 1, report.length, stamp].join("|");
     records.push({fields});
   }
-  for (let i = 0; i < records.length; i += 50)
-    await dst.createRecordsAsync(records.slice(i, i + 50));
+  if (missing.size) {
+    // The Web API can create a choice while writing its report row.
+    let token;
+    try {
+      token = typeof input.secret === "function"
+        ? input.secret("AIRTABLE_REPORT_TOKEN") : input.secret?.AIRTABLE_REPORT_TOKEN;
+    } catch { /* An unmapped automation secret is optional for existing choices. */ }
+    if (!token) throw Error('Missing choices in "' + dept.name + '": ' + [...missing].join(", ") +
+      '. Add these choices, or configure the AIRTABLE_REPORT_TOKEN automation secret to create them automatically.');
+    const endpoint = "https://api.airtable.com/v0/" + base.id + "/" + dst.id;
+    for (let i = 0; i < records.length; i += 10) {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+        body: JSON.stringify({records: records.slice(i, i + 10), typecast: true}),
+      });
+      if (!response.ok) throw Error("Airtable could not save snapshot " + snapshot + " (HTTP " +
+        response.status + "). " + i + " records from this run were confirmed before this batch.");
+    }
+  } else {
+    for (const {fields} of records) {
+      if (choices && fields[dept.id] !== undefined) fields[dept.id] = {id: choices.get(fields[dept.id])};
+    }
+    for (let i = 0; i < records.length; i += 50)
+      await dst.createRecordsAsync(records.slice(i, i + 50));
+  }
   console.log("Snapshot " + snapshot + " completed. Report rows: " + report.length);
 }
 await main();
