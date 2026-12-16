@@ -9,10 +9,10 @@ type ReportRecord = {fields: Record<string, unknown>};
 function departmentValue(group: Groups[number], source: Field, target: Field) {
   if (group.key === 'empty') return null;
   const config = target.config;
-  if (config.type === FieldType.SINGLE_SELECT || config.type === FieldType.MULTIPLE_SELECTS) {
+  if (config.type === FieldType.MULTIPLE_SELECTS) {
     const choice = config.options.choices.find((option) => option.name === group.label);
     if (!choice) throw new Error('Add the option “' + group.label + '” to ' + target.name + ' in the report table.');
-    return config.type === FieldType.SINGLE_SELECT ? {id: choice.id} : [{id: choice.id}];
+    return [{id: choice.id}];
   }
   if (config.type === FieldType.MULTIPLE_RECORD_LINKS) {
     const from = source.config;
@@ -25,6 +25,17 @@ function departmentValue(group: Groups[number], source: Field, target: Field) {
   return group.label;
 }
 
+function writeLabel(fields: ReportRecord['fields'], missing: Record<string, string>, target: Field, value: unknown) {
+  if (value === null) return;
+  if (target.config.type === FieldType.SINGLE_SELECT && typeof value === 'string') {
+    const choice = target.config.options.choices.find((option) => option.name === value);
+    if (choice) fields[target.id] = {id: choice.id};
+    else missing[target.id] = value;
+  } else {
+    fields[target.id] = value;
+  }
+}
+
 export function SaveReport({source, groupField, destination, groups, open}: {
   source: Table;
   groupField: Field | null;
@@ -32,7 +43,7 @@ export function SaveReport({source, groupField, destination, groups, open}: {
   groups: Groups;
   open: boolean;
 }) {
-  const {table, department, field, issue, count} = destination;
+  const {table, department, field, issue, count, pendingChoices} = destination;
   const [message, setMessage] = useState('');
   const [lastSaved, setLastSaved] = useState('');
   const signature = JSON.stringify(groups);
@@ -51,6 +62,9 @@ export function SaveReport({source, groupField, destination, groups, open}: {
     setup = 'Choose a different destination field for each report value.';
   else if (mapped.some((f) => f!.isDeleted || f!.isComputed || !table.getFieldByIdIfExists(f!.id)))
     setup = 'Update the report mappings to use writable fields in the selected table.';
+  else if (pendingChoices && (pendingChoices.isDeleted || pendingChoices.type !== FieldType.MULTILINE_TEXT ||
+      mapped.some((f) => f?.id === pendingChoices.id) || !table.getFieldByIdIfExists(pendingChoices.id)))
+    setup = 'Map Pending single-select choices to a separate long-text field in the report table.';
 
   async function save() {
     if (locked.current || (!pending.current && signature === lastSaved) || setup || !table || !department || !field || !issue || !count || !groupField) return;
@@ -61,12 +75,18 @@ export function SaveReport({source, groupField, destination, groups, open}: {
       if (!pending.current) {
         const records = groups.flatMap((group) => {
           const value = departmentValue(group, groupField, department);
-          return group.summary.map((item) => ({fields: {
-            ...(value === null ? {} : {[department.id]: value}),
-            [field.id]: item.field,
-            [issue.id]: item.message,
-            [count.id]: item.rows,
-          }}));
+          return group.summary.map((item) => {
+            const fields: ReportRecord['fields'] = {[count.id]: item.rows};
+            const missing: Record<string, string> = {};
+            writeLabel(fields, missing, department, value);
+            writeLabel(fields, missing, field, item.field);
+            writeLabel(fields, missing, issue, item.message);
+            if (Object.keys(missing).length) {
+              if (!pendingChoices) throw new Error('Map Pending single-select choices to a long-text field and enable the report automation to save new choices.');
+              fields[pendingChoices.id] = JSON.stringify(missing);
+            }
+            return {fields};
+          });
         });
         if (!records.length) return;
         pending.current = {records, saved: 0, signature};
@@ -80,7 +100,9 @@ export function SaveReport({source, groupField, destination, groups, open}: {
         job.saved += batch.length;
       }
       setLastSaved(job.signature);
-      setMessage('Saved ' + job.saved + (job.saved === 1 ? ' record to ' : ' records to ') + table.name + '.');
+      const queued = pendingChoices ? job.records.filter((row) => row.fields[pendingChoices.id]).length : 0;
+      const queueMessage = queued ? ' Single-select choices queued for ' + queued + (queued === 1 ? ' record.' : ' records.') : '';
+      setMessage('Saved ' + job.saved + (job.saved === 1 ? ' record to ' : ' records to ') + table.name + '.' + queueMessage);
       pending.current = null;
     } catch (error) {
       const job = pending.current;

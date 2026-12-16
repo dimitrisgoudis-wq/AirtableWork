@@ -17,6 +17,7 @@ export function properties(define: DefineCustomPropertyFunction) {
   const reportGroup = pick('issueReportGroup', 'Group issue report by');
   const reportTable = define({key: 'reportTable', label: 'Save report to table', type: 'table'});
   const textTypes = [FieldType.SINGLE_LINE_TEXT, FieldType.MULTILINE_TEXT, FieldType.RICH_TEXT];
+  const labelTypes = [...textTypes, FieldType.SINGLE_SELECT];
   const output = (key: string, label: string, types: FieldType[]) => define({
     key, label, type: 'field', table: reportTable,
     shouldFieldBeAllowed: ({config}) => types.includes(config.type),
@@ -24,10 +25,11 @@ export function properties(define: DefineCustomPropertyFunction) {
   const destination = {
     table: reportTable,
     department: output('reportDepartment', 'Save Department to', [
-      ...textTypes, FieldType.SINGLE_SELECT, FieldType.MULTIPLE_SELECTS, FieldType.MULTIPLE_RECORD_LINKS,
+      ...labelTypes, FieldType.MULTIPLE_SELECTS, FieldType.MULTIPLE_RECORD_LINKS,
     ]),
-    field: output('reportFieldName', 'Save field with issue to', textTypes),
-    issue: output('reportIssueText', 'Save issue description to', textTypes),
+    field: output('reportFieldName', 'Save field with issue to', labelTypes),
+    issue: output('reportIssueText', 'Save issue description to', labelTypes),
+    pendingChoices: output('reportPendingChoices', 'Pending single-select choices', [FieldType.MULTILINE_TEXT]),
     count: output('reportRowCount', 'Save affected row count to', [FieldType.NUMBER]),
   };
   const rowHeight = define({key: 'rowHeight', type: 'enum', label: 'Row height', defaultValue: 'short',

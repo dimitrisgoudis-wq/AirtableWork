@@ -24,8 +24,8 @@ it('builds the copy-base panel from the selected table and returns mapped values
   };
   // Stand-ins for SDK models at the builder boundary, never used in the extension.
   const values = properties(define as DefineCustomPropertyFunction);
-  expect(definitions).toHaveLength(68);
-  expect(new Set(definitions.map(item => item.key)).size).toBe(68);
+  expect(definitions).toHaveLength(69);
+  expect(new Set(definitions.map(item => item.key)).size).toBe(69);
   expect(values.columns.at(-1)).toBe(mapped);
   expect(values.validations.at(-1)).toBe(mapped);
   expect(values.quickFilters).toEqual([mapped, null]);
@@ -41,7 +41,8 @@ it('builds the copy-base panel from the selected table and returns mapped values
         const field = {id: 'target', config: {type}} as Parameters<typeof allow>[0];
         const accepted = item.key === 'reportRowCount' ? ['number']
           : item.key === 'reportDepartment' ? ['singleLineText', 'multilineText', 'singleSelect', 'multipleRecordLinks']
-          : ['singleLineText', 'multilineText'];
+          : item.key === 'reportPendingChoices' ? ['multilineText']
+          : ['singleLineText', 'multilineText', 'singleSelect'];
         expect(allow(field)).toBe(accepted.includes(type));
       }
       return [];
