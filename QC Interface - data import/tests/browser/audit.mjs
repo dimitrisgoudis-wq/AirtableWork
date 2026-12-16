@@ -103,7 +103,7 @@ try {
   assert.equal(await page.locator('.qc-count').innerText(), '20 records');
   await button('20 rows with issues').click();
 
-  await configure({quick: true});
+  await configure({quick: true, priorReports: [{}]});
   const quickOption = (field, name) => page.getByRole('group', {name: 'Quick filter by ' + field})
     .getByRole('button', {name, exact: true});
   await quickOption('Field 9', 'One').click();
@@ -126,6 +126,8 @@ try {
   await visible(page.getByText('Saved 5 records to QC reports.'));
   assert(await button('Save').isDisabled());
   const exported = await page.evaluate(() => fixture.exports);
+  assert.equal(exported.length, 5);
+  assert(exported.every((r) => r.reportSnapshotId === 1));
   assert(exported.some((r) => r.reportDepartment === 'North' && r.reportFieldName === 'Field 4' &&
     r.reportIssueText === 'Check amount' && r.reportRowCount === 19));
   assert(exported.some((r) => r.reportDepartment === 'West' && r.reportIssueText === 'Check amount' &&
@@ -134,16 +136,20 @@ try {
   await configure({manyIssues: true, rejectSmallBatch: true});
   await button('Save').click();
   await visible(page.getByText('50 of 59 records saved. Batch rejected'));
-  await configure({rejectSmallBatch: false});
+  await configure({rejectSmallBatch: false, priorReports: [{reportSnapshotId: 7}]});
   await button('Resume save').click();
   await visible(page.getByText('Saved 59 records to QC reports.'));
   assert.equal(await page.evaluate(() => fixture.exports.length), 64);
+  assert(await page.evaluate(() => fixture.exports.slice(5).every((r) => r.reportSnapshotId === 2)));
   await configure({manyIssues: false});
   await configure({selectExport: true});
   await button('Save').click();
   await visible(page.getByText(/Add the option/));
   assert.equal(await page.evaluate(() => fixture.exports.length), 64);
   await configure({selectExport: false});
+  await button('Save').click();
+  await visible(page.getByText('Saved 5 records to QC reports. Snapshot ID 8.'));
+  assert.deepEqual(await page.evaluate(() => fixture.exports.slice(64).map(row => row.reportSnapshotId)), [8, 8, 8, 8, 8]);
   await quickOption('Field 11', 'Linked 2').click();
   await visible(page.getByText('No issues in the filtered rows.'));
   await quickOption('Field 9', 'Two').click();

@@ -19,13 +19,13 @@ it('builds the copy-base panel from the selected table and returns mapped values
     definitions.push(definition);
     if (definition.key === 'reportTable') return reportTable;
     if (definition.key === 'sourceTable') return table;
-    if (definition.key === 'col50' || ['val05', 'quickFilter1', 'issueReportGroup'].includes(definition.key)) return mapped;
+    if (definition.key === 'col50' || ['val05', 'quickFilter1', 'issueReportGroup', 'reportSnapshotId'].includes(definition.key)) return mapped;
     return definition.defaultValue ?? null;
   };
   // Stand-ins for SDK models at the builder boundary, never used in the extension.
   const values = properties(define as DefineCustomPropertyFunction);
-  expect(definitions).toHaveLength(68);
-  expect(new Set(definitions.map(item => item.key)).size).toBe(68);
+  expect(definitions).toHaveLength(69);
+  expect(new Set(definitions.map(item => item.key)).size).toBe(69);
   expect(definitions.filter(item => item.label === 'Number of rows with the problem').map(item => item.key))
     .toEqual(['reportRowCount']);
   expect(definitions.some(item => item.key === 'reportPendingChoices')).toBe(false);
@@ -33,6 +33,8 @@ it('builds the copy-base panel from the selected table and returns mapped values
   expect(values.validations.at(-1)).toBe(mapped);
   expect(values.quickFilters).toEqual([mapped, null]);
   expect(values.reportGroup).toBe(mapped);
+  expect(values.destination.snapshot).toBe(mapped);
+  expect(definitions.find(item => item.key === 'reportSnapshotId')?.label).toBe('Save Snapshot ID to');
   expect(values.primary).toBe(table.primaryField);
   expect(values.rowHeight).toBe('short');
   const predicates = definitions.flatMap(item => {
@@ -42,7 +44,7 @@ it('builds the copy-base panel from the selected table and returns mapped values
       const allow = item.shouldFieldBeAllowed!;
       for (const type of ['singleLineText', 'multilineText', 'singleSelect', 'multipleRecordLinks', 'number', 'formula']) {
         const field = {id: 'target', config: {type}} as Parameters<typeof allow>[0];
-        const accepted = item.key === 'reportRowCount' ? ['number']
+        const accepted = ['reportSnapshotId', 'reportRowCount'].includes(item.key) ? ['number']
           : item.key === 'reportDepartment' ? ['singleLineText', 'multilineText', 'singleSelect', 'multipleRecordLinks']
           : ['singleLineText', 'multilineText', 'singleSelect'];
         expect(allow(field)).toBe(accepted.includes(type));

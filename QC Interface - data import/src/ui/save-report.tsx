@@ -5,6 +5,30 @@ import type {groupedIssueReport} from '../logic/validation';
 
 type Groups = ReturnType<typeof groupedIssueReport>;
 type ReportRecord = {fields: Record<string, unknown>};
+type SaveJob = {
+  records: ReportRecord[];
+  saved: number;
+  signature: string;
+  snapshotId: number | null;
+};
+
+async function nextSnapshotId(table: Table, field: Field) {
+  const query = await table.selectRecordsAsync({fields: [field]});
+  try {
+    let highest = 0;
+    for (const record of query.records) {
+      const value = record.getCellValue(field);
+      if (value == null) continue;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+        throw new Error('Snapshot IDs in the report table must be positive whole numbers or blank.');
+      highest = Math.max(highest, value);
+    }
+    if (!Number.isSafeInteger(highest + 1)) throw new Error('The next Snapshot ID exceeds the numeric range.');
+    return highest + 1;
+  } finally {
+    query.unloadData();
+  }
+}
 
 function departmentValue(group: Groups[number], source: Field, target: Field) {
   if (group.key === 'empty') return null;
@@ -43,7 +67,7 @@ export function SaveReport({source, groupField, destination, groups, open}: {
   groups: Groups;
   open: boolean;
 }) {
-  const {table, department, field, issue, count} = destination;
+  const {table, department, field, issue, count, snapshot} = destination;
   const [message, setMessage] = useState('');
   const [lastSaved, setLastSaved] = useState('');
   const signature = JSON.stringify(groups);
@@ -52,7 +76,7 @@ export function SaveReport({source, groupField, destination, groups, open}: {
   }, [open]);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
-  const pending = useRef<{records: ReportRecord[]; saved: number; signature: string} | null>(null);
+  const pending = useRef<SaveJob | null>(null);
   const mapped = [department, field, issue, count];
   let setup = '';
   if (!table || !groupField || mapped.some((f) => !f))
@@ -62,6 +86,9 @@ export function SaveReport({source, groupField, destination, groups, open}: {
     setup = 'Choose a different destination field for each report value.';
   else if (mapped.some((f) => f!.isDeleted || f!.isComputed || !table.getFieldByIdIfExists(f!.id)))
     setup = 'Update the report mappings to use writable fields in the selected table.';
+  else if (snapshot && (snapshot.isDeleted || snapshot.type !== FieldType.NUMBER || snapshot.isComputed ||
+      mapped.some((f) => f?.id === snapshot.id) || !table.getFieldByIdIfExists(snapshot.id)))
+    setup = 'Map Snapshot ID to a separate writable number field in the report table.';
 
   async function save() {
     if (locked.current || (!pending.current && signature === lastSaved) || setup || !table || !department || !field || !issue || !count || !groupField) return;
@@ -81,7 +108,11 @@ export function SaveReport({source, groupField, destination, groups, open}: {
           });
         });
         if (!records.length) return;
-        pending.current = {records, saved: 0, signature};
+        const snapshotId = snapshot ? await nextSnapshotId(table, snapshot) : null;
+        if (snapshot && snapshotId !== null) {
+          for (const record of records) record.fields[snapshot.id] = snapshotId;
+        }
+        pending.current = {records, saved: 0, signature, snapshotId};
       }
       const job = pending.current;
       while (job.saved < job.records.length) {
@@ -92,7 +123,8 @@ export function SaveReport({source, groupField, destination, groups, open}: {
         job.saved += batch.length;
       }
       setLastSaved(job.signature);
-      setMessage('Saved ' + job.saved + (job.saved === 1 ? ' record to ' : ' records to ') + table.name + '.');
+      const snapshotMessage = job.snapshotId === null ? '' : ' Snapshot ID ' + job.snapshotId + '.';
+      setMessage('Saved ' + job.saved + (job.saved === 1 ? ' record to ' : ' records to ') + table.name + '.' + snapshotMessage);
       pending.current = null;
     } catch (error) {
       const job = pending.current;

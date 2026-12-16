@@ -30,6 +30,7 @@ export function properties(define: DefineCustomPropertyFunction) {
     field: output('reportFieldName', 'Save field with issue to', labelTypes),
     issue: output('reportIssueText', 'Save issue description to', labelTypes),
     count: output('reportRowCount', 'Number of rows with the problem', [FieldType.NUMBER]),
+    snapshot: output('reportSnapshotId', 'Save Snapshot ID to', [FieldType.NUMBER]),
   };
   const rowHeight = define({key: 'rowHeight', type: 'enum', label: 'Row height', defaultValue: 'short',
     possibleValues: ['short', 'medium', 'tall'].map(value => ({value, label: value}))});

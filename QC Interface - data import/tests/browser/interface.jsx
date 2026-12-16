@@ -137,11 +137,20 @@ const table = {
 };
 const reportFields = Object.fromEntries([
   ['reportDepartment', 'SINGLE_LINE_TEXT'], ['reportFieldName', 'SINGLE_LINE_TEXT'],
-  ['reportIssueText', 'MULTILINE_TEXT'], ['reportRowCount', 'NUMBER'],
+  ['reportSnapshotId', 'NUMBER'], ['reportIssueText', 'MULTILINE_TEXT'], ['reportRowCount', 'NUMBER'],
 ].map(([id, type]) => [id, {id, type, config: {type}}]));
 const reportTable = {
   id: 'destination', name: 'QC reports',
   getFieldByIdIfExists: (id) => reportFields[id] ?? null,
+  async selectRecordsAsync({fields}) {
+    if (fields.length !== 1 || fields[0].id !== 'reportSnapshotId') throw new Error('Unexpected snapshot query');
+    return {
+      records: [...(fixture.priorReports ?? []), ...fixture.exports].map(row => ({
+        getCellValue: (field) => row[field.id] ?? null,
+      })),
+      unloadData() {},
+    };
+  },
   checkPermissionsForCreateRecords: () => ({hasPermission: !fixture.denyExport, reasonDisplayString: 'Creation denied'}),
   async createRecordsAsync(records) {
     if (records.length > 50) throw new Error('Batch too large');
