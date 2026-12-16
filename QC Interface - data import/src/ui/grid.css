@@ -499,3 +499,7 @@ body {
   border-color: var(--fg);
 }
 .qc-report-group h3 { margin: 10px 0 3px; font-size: inherit; }
+
+.qc-save-report { margin: 10px 0; }
+.qc-save-report button { border: 1px solid var(--line); }
+.qc-save-report button:disabled { opacity: .55; cursor: default; }

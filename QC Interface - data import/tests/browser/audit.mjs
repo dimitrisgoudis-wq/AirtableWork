@@ -88,6 +88,7 @@ try {
   await cell(1, 0).focus();
   await tip.waitFor({state: 'detached'});
   await page.getByLabel('Validation diagnostics').click();
+  assert(await button('Save').isDisabled());
   await visible(page.getByText('Field 1 – Missing cost – 1 row', {exact: true}));
   await visible(page.getByText('Field 4 – Check amount – 20 rows', {exact: true}));
   await visible(page.getByText('Unmapped – Follow up – 1 row', {exact: true}));
@@ -116,6 +117,26 @@ try {
   await visible(north.getByText('Field 4 – Check amount – 19 rows', {exact: true}));
   await visible(page.getByRole('heading', {name: 'West · 9 rows with issues'}));
   await visible(page.getByRole('heading', {name: '(Empty) · 1 row with issues'}));
+  await configure({denyExport: true});
+  await button('Save').click();
+  await visible(page.getByText('Creation denied', {exact: true}));
+  assert.equal(await page.evaluate(() => fixture.exports.length), 0);
+  await configure({denyExport: false});
+  await button('Save').click();
+  await visible(page.getByText('Saved 5 records to QC reports.'));
+  assert(await button('Save').isDisabled());
+  const exported = await page.evaluate(() => fixture.exports);
+  assert(exported.some((r) => r.reportDepartment === 'North' && r.reportFieldName === 'Field 4' &&
+    r.reportIssueText === 'Check amount' && r.reportRowCount === 19));
+  assert(exported.some((r) => !('reportDepartment' in r) && r.reportFieldName === 'Field 1' && r.reportRowCount === 1));
+  await configure({manyIssues: true, rejectSmallBatch: true});
+  await button('Save').click();
+  await visible(page.getByText('50 of 59 records saved. Batch rejected'));
+  await configure({rejectSmallBatch: false});
+  await button('Resume save').click();
+  await visible(page.getByText('Saved 59 records to QC reports.'));
+  assert.equal(await page.evaluate(() => fixture.exports.length), 64);
+  await configure({manyIssues: false});
   await quickOption('Field 11', 'Linked 2').click();
   await visible(page.getByText('No issues in the filtered rows.'));
   await quickOption('Field 9', 'Two').click();

@@ -4,23 +4,28 @@ import {properties} from './properties';
 
 // The SDK model entrypoint requires an Airtable frame at module load.
 vi.mock('@airtable/blocks/interface/models', () => ({
-  FieldType: {FORMULA: 'formula', MULTIPLE_LOOKUP_VALUES: 'multipleLookupValues', ROLLUP: 'rollup'},
+  FieldType: {FORMULA: 'formula', MULTIPLE_LOOKUP_VALUES: 'multipleLookupValues', ROLLUP: 'rollup',
+    SINGLE_LINE_TEXT: 'singleLineText', MULTILINE_TEXT: 'multilineText', RICH_TEXT: 'richText',
+    NUMBER: 'number', SINGLE_SELECT: 'singleSelect', MULTIPLE_SELECTS: 'multipleSelects',
+    MULTIPLE_RECORD_LINKS: 'multipleRecordLinks'},
 }));
 
 it('builds the copy-base panel from the selected table and returns mapped values', () => {
   const definitions: DefineCustomPropertyOptions[] = [];
   const table = {primaryField: {name: 'Name'}};
+  const reportTable = {id: 'reports'};
   const mapped = {name: 'Cost'};
   const define = (definition: DefineCustomPropertyOptions) => {
     definitions.push(definition);
+    if (definition.key === 'reportTable') return reportTable;
     if (definition.key === 'sourceTable') return table;
     if (definition.key === 'col50' || ['val05', 'quickFilter1', 'issueReportGroup'].includes(definition.key)) return mapped;
     return definition.defaultValue ?? null;
   };
   // Stand-ins for SDK models at the builder boundary, never used in the extension.
   const values = properties(define as DefineCustomPropertyFunction);
-  expect(definitions).toHaveLength(63);
-  expect(new Set(definitions.map(item => item.key)).size).toBe(63);
+  expect(definitions).toHaveLength(68);
+  expect(new Set(definitions.map(item => item.key)).size).toBe(68);
   expect(values.columns.at(-1)).toBe(mapped);
   expect(values.validations.at(-1)).toBe(mapped);
   expect(values.quickFilters).toEqual([mapped, null]);
@@ -29,6 +34,18 @@ it('builds the copy-base panel from the selected table and returns mapped values
   expect(values.rowHeight).toBe('short');
   const predicates = definitions.flatMap(item => {
     if (item.type !== 'field') return [];
+    if (item.key.startsWith('report')) {
+      expect(item.table).toBe(reportTable);
+      const allow = item.shouldFieldBeAllowed!;
+      for (const type of ['singleLineText', 'multilineText', 'singleSelect', 'multipleRecordLinks', 'number', 'formula']) {
+        const field = {id: 'target', config: {type}} as Parameters<typeof allow>[0];
+        const accepted = item.key === 'reportRowCount' ? ['number']
+          : item.key === 'reportDepartment' ? ['singleLineText', 'multilineText', 'singleSelect', 'multipleRecordLinks']
+          : ['singleLineText', 'multilineText'];
+        expect(allow(field)).toBe(accepted.includes(type));
+      }
+      return [];
+    }
     expect(item.table).toBe(table);
     return item.shouldFieldBeAllowed ? [item.shouldFieldBeAllowed] : [];
   });

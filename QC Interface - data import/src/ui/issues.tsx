@@ -1,5 +1,8 @@
 import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
+import type {Field, Table} from '@airtable/blocks/interface/models';
+import type {ReportDestination} from '../logic/properties';
+import {SaveReport} from './save-report';
 import type {FieldValues} from '../logic/field-values';
 import {groupedIssueReport, type Message, type validationCache} from '../logic/validation';
 export type Issues = ReturnType<ReturnType<typeof validationCache>>;
@@ -16,10 +19,12 @@ function IssueCounts({summary}: {summary: Issues['summary']}) {
   );
 }
 
-export function Diagnostics({issues, records, fieldName, values}: {
+export function Diagnostics({issues, records, source, destination, groupField, values}: {
   issues: Issues;
   records: {id: string}[];
-  fieldName?: string;
+  source: Table;
+  destination: ReportDestination;
+  groupField: Field | null;
   values?: FieldValues;
 }) {
   const [open, setOpen] = useState(false);
@@ -30,9 +35,13 @@ export function Diagnostics({issues, records, fieldName, values}: {
       <details className="qc-diagnostics" onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary aria-label="Validation diagnostics">⚠</summary>
         <div className="qc-panel">
+          <SaveReport
+            key={[source.id, groupField?.id, ...Object.values(destination).map((model) => model?.id)].join('/')}
+            source={source} groupField={groupField} destination={destination} groups={groups} open={open}
+          />
           {values ? (
             <>
-              <strong>Validation issues by {fieldName}</strong>
+              <strong>Validation issues by {groupField?.name}</strong>
               {groups.map((group) => (
                 <section key={group.key} className="qc-report-group">
                   <h3>{group.label} · {group.rows.toLocaleString()} {group.rows === 1 ? 'row' : 'rows'} with issues</h3>

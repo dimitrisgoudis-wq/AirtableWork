@@ -9,7 +9,7 @@ import {
 } from '@airtable/blocks/interface/ui';
 import type {Field, Table} from '@airtable/blocks/interface/models';
 import {Workspace} from './workspace';
-import {properties} from '../logic/properties';
+import {properties, type ReportDestination} from '../logic/properties';
 import {uniqueFields} from '../logic/grid';
 import {validationCache} from '../logic/validation';
 import './grid.css';
@@ -22,6 +22,7 @@ function TableGrid({
   defaults,
   quickFields,
   reportField,
+  destination,
   rowHeight,
 }: {
   table: Table;
@@ -31,6 +32,7 @@ function TableGrid({
   defaults: (Field | null)[];
   quickFields: Field[];
   reportField: Field | null;
+  destination: ReportDestination;
   rowHeight: string;
 }) {
   const records = useRecords(table, {fields});
@@ -48,6 +50,7 @@ function TableGrid({
       defaults={defaults}
       quickFields={quickFields}
       reportField={reportField}
+      destination={destination}
       height={rowHeight}
       records={records.slice()}
       issues={issues}
@@ -58,7 +61,7 @@ function TableGrid({
 function App() {
   const {colorScheme} = useColorScheme();
   const {value, errorState} = useDefineCustomProperties((_base, define) => properties(define));
-  const {table, primary, columns: slots, validations, groups, quickFilters, reportGroup, rowHeight} = value;
+  const {table, primary, columns: slots, validations, groups, quickFilters, reportGroup, destination, rowHeight} = value;
   const columns = uniqueFields([primary, ...slots]);
   const fields = uniqueFields([...columns, ...validations, ...groups, ...quickFilters, reportGroup]);
   return (
@@ -100,6 +103,7 @@ function App() {
             defaults={groups}
             quickFields={uniqueFields(quickFilters)}
             reportField={reportGroup}
+            destination={destination}
             rowHeight={rowHeight}
           />
         </Suspense>

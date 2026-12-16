@@ -13,6 +13,7 @@ const fixture = (window.fixture = {
   writeAllowed: true,
   reject: false,
   writes: [],
+  exports: [],
   delay: 100,
   renders: 0,
 });
@@ -68,6 +69,8 @@ function read(index, id) {
     {linkedRecordId: 'a', value: 'North'}, {linkedRecordId: 'b', value: 'North'},
     {linkedRecordId: 'c', value: index % 200 === 0 ? 'West' : 'North'},
   ];
+  if (fixture.manyIssues && id === 'v1' && index === 0)
+    return Array.from({length: 55}, (_, i) => '[Field 1] Missing ' + i).join('\n');
   if (id === 'v1')
     return index === 0 && !mutations.has('0/f0') ? '⚠️ [Field 1] Missing cost\n[Unmapped] Follow up' : null;
   if (id === 'v2')
@@ -132,6 +135,21 @@ const table = {
     window.refresh();
   },
 };
+const reportFields = Object.fromEntries([
+  ['reportDepartment', 'SINGLE_LINE_TEXT'], ['reportFieldName', 'SINGLE_LINE_TEXT'],
+  ['reportIssueText', 'MULTILINE_TEXT'], ['reportRowCount', 'NUMBER'],
+].map(([id, type]) => [id, {id, type, config: {type}}]));
+const reportTable = {
+  id: 'destination', name: 'QC reports',
+  getFieldByIdIfExists: (id) => reportFields[id] ?? null,
+  checkPermissionsForCreateRecords: () => ({hasPermission: !fixture.denyExport, reasonDisplayString: 'Creation denied'}),
+  async createRecordsAsync(records) {
+    if (records.length > 50) throw new Error('Batch too large');
+    if (fixture.rejectSmallBatch && records.length < 50) throw new Error('Batch rejected');
+    fixture.exports.push(...records.map((r) => r.fields));
+    return records.map((_, i) => String(i));
+  },
+};
 const sources = ['Cost validation', 'Event validation', 'Portfolio validation'].map((name, i) => ({
   id: 'v' + (i + 1),
   name,
@@ -143,6 +161,8 @@ export function initializeBlock({interface: app}) {
 export function useDefineCustomProperties(callback) {
   function define({key}) {
     if (key === 'sourceTable') return fixture.configured ? table : null;
+    if (fixture.quick && key === 'reportTable') return reportTable;
+    if (fixture.quick && reportFields[key]) return reportFields[key];
     if (fixture.quick && key === 'quickFilter1') return fields[8];
     if (fixture.quick && key === 'quickFilter2') return fields[10];
     if (fixture.quick && key === 'issueReportGroup')

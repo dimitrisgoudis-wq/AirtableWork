@@ -16,6 +16,7 @@ import {
   type Rule,
   type Order,
 } from '../logic/query';
+import type {ReportDestination} from '../logic/properties';
 import {indexFieldValues} from '../logic/field-values';
 import {pixelsPerRow, uniqueFields} from '../logic/grid';
 import {choices, isTextColumn, kind, resultConfig} from './kind';
@@ -29,6 +30,7 @@ type Props = {
   defaults: (Field | null)[];
   quickFields: Field[];
   reportField: Field | null;
+  destination: ReportDestination;
   height: string;
   records: AirtableRecord[];
   issues: Issues;
@@ -269,7 +271,7 @@ function FilterControls({
   );
 }
 
-export function Workspace({table, columns, defaults, quickFields, reportField, height, records, issues}: Props) {
+export function Workspace({table, columns, defaults, quickFields, reportField, destination, height, records, issues}: Props) {
   const [session] = useState(editSession);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -470,7 +472,9 @@ export function Workspace({table, columns, defaults, quickFields, reportField, h
         <Diagnostics
           issues={issues}
           records={filtered}
-          fieldName={reportField?.name}
+          source={table}
+          destination={destination}
+          groupField={reportField}
           values={reportField ? valueIndexes.get(reportField.id) : undefined}
         />
         <span className="qc-count">
