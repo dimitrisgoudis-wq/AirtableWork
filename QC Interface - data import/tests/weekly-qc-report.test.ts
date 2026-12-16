@@ -20,7 +20,7 @@ function fixture(rows: Values[], history: Values[] = []) {
   const fields = [dep, cost, field('Hidden'), ...checks];
   const src = {id: 'src', fields, getField: (n: string) => fields.find(f => f.name === n)!,
     selectRecordsAsync: vi.fn(async () => ({records}))};
-  const dst = {id: 'dst', getField: (n: string) => out.find(f => f.name === n)!,
+  const dst = {id: 'dst', name: 'Report destination', getField: (n: string) => out.find(f => f.name === n)!,
     selectRecordsAsync: async () => ({records: history.map(record)}),
     createRecordsAsync: vi.fn(async (batch: {fields: Values}[]) => {
       expect(batch.length).toBeLessThanOrEqual(50);
@@ -74,4 +74,17 @@ it('skips an issue-free table and resumes a partial weekly snapshot without dupl
   await partial.run(true);
   expect(partial.history).toHaveLength(55);
   expect(new Set(partial.history.map(r => r['Snapshot ID']))).toEqual(new Set([1]));
+});
+
+it('identifies each invalid destination mapping, including the optional marker, before writing', async () => {
+  const {dst, run} = fixture([{'Check 0': 'Missing'}]);
+  const original = dst.getField;
+  dst.getField = (name) => {
+    const mapped = original(name);
+    if (name === 'Snapshot ID') return {...mapped, type: 'singleLineText'};
+    if (name === 'Snapshot run') return {...mapped, type: 'number'};
+    return mapped;
+  };
+  await expect(run(true)).rejects.toThrow(/Report destination[\s\S]*outId → "Snapshot ID" has type singleLineText.*Number[\s\S]*runKey → "Snapshot run" has type number.*Single line text/);
+  expect(dst.createRecordsAsync).not.toHaveBeenCalled();
 });

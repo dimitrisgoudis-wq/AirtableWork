@@ -61,11 +61,25 @@ async function main() {
     [C.outDepartment, C.outField, C.outIssue, C.outCount, C.outId].map(n => dst.getField(n));
   const key = C.runKey ? dst.getField(C.runKey) : null;
   const outputs = [dept, field, issue, count, id, key].filter(Boolean);
-  if (new Set(outputs.map(f => f.id)).size !== outputs.length || outputs.some(f => f.isComputed))
-    throw Error("Map a distinct editable report field to each output.");
-  if ([dept, field, issue].some(f => !["singleLineText", "multilineText", "richText"].includes(f.type)) ||
-      id.type !== "number" || count.type !== "number" || (key && key.type !== "singleLineText"))
-    throw Error("Use text fields for Department, field and issue, and number fields for row count and Snapshot ID.");
+  const textTypes = ["singleLineText", "multilineText", "richText"];
+  const mappings = [
+    ["outDepartment", dept, textTypes, "Single line text or Long text"],
+    ["outField", field, textTypes, "Single line text or Long text"],
+    ["outIssue", issue, textTypes, "Single line text or Long text"],
+    ["outCount", count, ["number"], "Number"],
+    ["outId", id, ["number"], "Number"],
+  ];
+  if (key) mappings.push(["runKey", key, ["singleLineText"], "Single line text"]);
+  const errors = [];
+  const used = new Map();
+  for (const [setting, mapped, types, expected] of mappings) {
+    const label = setting + ' → "' + mapped.name + '"';
+    if (used.has(mapped.id)) errors.push(label + " also maps to " + used.get(mapped.id) + ". Choose separate fields.");
+    used.set(mapped.id, setting);
+    if (mapped.isComputed || !types.includes(mapped.type))
+      errors.push(label + " has type " + mapped.type + ". Expected an editable " + expected + " field.");
+  }
+  if (errors.length) throw Error('Check the mappings in report table "' + dst.name + '":\n' + errors.join("\n"));
 
   let week = "";
   if (key) {
