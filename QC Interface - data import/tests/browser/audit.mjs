@@ -128,6 +128,8 @@ try {
   const exported = await page.evaluate(() => fixture.exports);
   assert(exported.some((r) => r.reportDepartment === 'North' && r.reportFieldName === 'Field 4' &&
     r.reportIssueText === 'Check amount' && r.reportRowCount === 19));
+  assert(exported.some((r) => r.reportDepartment === 'West' && r.reportIssueText === 'Check amount' &&
+    r.reportRowCount === 9));
   assert(exported.some((r) => !('reportDepartment' in r) && r.reportFieldName === 'Field 1' && r.reportRowCount === 1));
   await configure({manyIssues: true, rejectSmallBatch: true});
   await button('Save').click();
@@ -139,17 +141,9 @@ try {
   await configure({manyIssues: false});
   await configure({selectExport: true});
   await button('Save').click();
-  await visible(page.getByText('Map Pending single-select choices', {exact: false}));
+  await visible(page.getByText(/Add the option/));
   assert.equal(await page.evaluate(() => fixture.exports.length), 64);
-  await configure({withHelper: true});
-  await button('Save').click();
-  await visible(page.getByText('Single-select choices queued for 5 records.', {exact: false}));
-  const queued = await page.evaluate(() => fixture.exports.slice(64));
-  assert.equal(queued.length, 5);
-  const known = queued.find((row) => row.reportDepartment?.id === 'north-choice');
-  assert.deepEqual(JSON.parse(known.reportPendingChoices), {reportFieldName: 'Field 4', reportIssueText: 'Check amount'});
-  assert(queued.some((row) => JSON.parse(row.reportPendingChoices).reportDepartment === 'West' && !row.reportDepartment));
-  await configure({selectExport: false, withHelper: false});
+  await configure({selectExport: false});
   await quickOption('Field 11', 'Linked 2').click();
   await visible(page.getByText('No issues in the filtered rows.'));
   await quickOption('Field 9', 'Two').click();

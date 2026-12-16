@@ -29,8 +29,7 @@ export function properties(define: DefineCustomPropertyFunction) {
     ]),
     field: output('reportFieldName', 'Save field with issue to', labelTypes),
     issue: output('reportIssueText', 'Save issue description to', labelTypes),
-    pendingChoices: output('reportPendingChoices', 'Pending single-select choices', [FieldType.MULTILINE_TEXT]),
-    count: output('reportRowCount', 'Save affected row count to', [FieldType.NUMBER]),
+    count: output('reportRowCount', 'Number of rows with the problem', [FieldType.NUMBER]),
   };
   const rowHeight = define({key: 'rowHeight', type: 'enum', label: 'Row height', defaultValue: 'short',
     possibleValues: ['short', 'medium', 'tall'].map(value => ({value, label: value}))});

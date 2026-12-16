@@ -137,7 +137,7 @@ const table = {
 };
 const reportFields = Object.fromEntries([
   ['reportDepartment', 'SINGLE_LINE_TEXT'], ['reportFieldName', 'SINGLE_LINE_TEXT'],
-  ['reportIssueText', 'MULTILINE_TEXT'], ['reportRowCount', 'NUMBER'], ['reportPendingChoices', 'MULTILINE_TEXT'],
+  ['reportIssueText', 'MULTILINE_TEXT'], ['reportRowCount', 'NUMBER'],
 ].map(([id, type]) => [id, {id, type, config: {type}}]));
 const reportTable = {
   id: 'destination', name: 'QC reports',
@@ -162,10 +162,9 @@ export function useDefineCustomProperties(callback) {
   function define({key}) {
     if (key === 'sourceTable') return fixture.configured ? table : null;
     if (fixture.quick && key === 'reportTable') return reportTable;
-    if (key === 'reportPendingChoices' && !fixture.withHelper) return null;
     if (fixture.selectExport && ['reportDepartment', 'reportFieldName', 'reportIssueText'].includes(key)) {
       const type = 'SINGLE_SELECT';
-      return {id: key, type, config: {type, options: {choices: [{id: 'north-choice', name: 'North'}]}}};
+      return {id: key, name: key, type, config: {type, options: {choices: [{id: 'north-choice', name: 'North'}]}}};
     }
     if (fixture.quick && reportFields[key]) return reportFields[key];
     if (fixture.quick && key === 'quickFilter1') return fields[8];
