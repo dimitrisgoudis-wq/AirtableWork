@@ -1,0 +1,169 @@
+// Paste this whole file into Airtable Automations > Run a script.
+// Map names or IDs here. The automation cannot read the interface's settings.
+const C = {
+  source: "Cost Items",
+  department: "Department",
+  validations: ["YOUR VALIDATION 1", "YOUR VALIDATION 2", "YOUR VALIDATION 3"],
+  destination: "YOUR REPORT TABLE",
+  outDepartment: "Department",
+  outField: "Field with issue",
+  outIssue: "Issue",
+  outCount: "Number of rows with problem",
+  outId: "Snapshot ID",
+  // For exact tag capitalization use the frozen field and mapped grid columns.
+  // null uses the names of all source fields.
+  gridColumns: null,
+  // Optional single-line text field for weekly retry protection.
+  // If used, also map the input variable scheduledAt to the scheduled trigger time.
+  runKey: "",
+};
+
+function validationText(value) {
+  if (value == null) return "";
+  if (Array.isArray(value)) return value.map(validationText).join("\n");
+  if (typeof value === "object" && "value" in value) return validationText(value.value);
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function departmentsFor(record, field) {
+  const values = new Map();
+  function add(value, display) {
+    if (value == null || value === "") return;
+    if (Array.isArray(value)) {
+      for (const item of value) add(item);
+    } else if (typeof value === "object" && "value" in value) {
+      add(value.value);
+    } else if (typeof value === "object" && "id" in value) {
+      values.set("id:" + value.id, String(value.name || value.filename || value.id));
+    } else {
+      const label = display || (typeof value === "object" ? record.getCellValueAsString(field) : String(value));
+      if (label.trim()) values.set("value:" + label, label);
+    }
+  }
+  const raw = record.getCellValue(field);
+  add(raw, raw != null && typeof raw !== "object" ? record.getCellValueAsString(field) : undefined);
+  if (!values.size) values.set("empty", null);
+  return values;
+}
+
+async function main() {
+  const src = base.getTable(C.source);
+  const dst = base.getTable(C.destination);
+  if (src.id === dst.id) throw Error("Choose separate source and report tables.");
+  const dep = src.getField(C.department);
+  if (C.validations.length !== 3 || C.validations.some(name => !name))
+    throw Error("Map all three source validation fields.");
+  const checks = C.validations.map(name => src.getField(name));
+  if (new Set(checks.map(f => f.id)).size !== 3 ||
+      checks.some(f => !["formula", "rollup", "multipleLookupValues"].includes(f.type)))
+    throw Error("Map three distinct formula, lookup or rollup fields as in the interface.");
+  const [dept, field, issue, count, id] =
+    [C.outDepartment, C.outField, C.outIssue, C.outCount, C.outId].map(n => dst.getField(n));
+  const key = C.runKey ? dst.getField(C.runKey) : null;
+  const outputs = [dept, field, issue, count, id, key].filter(Boolean);
+  if (new Set(outputs.map(f => f.id)).size !== outputs.length || outputs.some(f => f.isComputed))
+    throw Error("Map a distinct editable report field to each output.");
+  if ([dept, field, issue].some(f => !["singleLineText", "multilineText", "richText"].includes(f.type)) ||
+      id.type !== "number" || count.type !== "number" || (key && key.type !== "singleLineText"))
+    throw Error("Use text fields for Department, field and issue, and number fields for row count and Snapshot ID.");
+
+  let week = "";
+  if (key) {
+    const triggerTime = input.config().scheduledAt;
+    const scheduled = new Date(triggerTime);
+    if (!triggerTime || !Number.isFinite(scheduled.getTime())) throw Error("Map scheduledAt to the trigger time.");
+    scheduled.setUTCDate(scheduled.getUTCDate() - (scheduled.getUTCDay() + 6) % 7);
+    week = scheduled.toISOString().slice(0, 10);
+  }
+  const history = await dst.selectRecordsAsync({fields: key ? [id, key] : [id]});
+  let max = 0, snapshot = null, expected = null, fingerprint = null;
+  const saved = new Set();
+  for (const r of history.records) {
+    const n = r.getCellValue(id);
+    if (n != null) {
+      if (!Number.isSafeInteger(n) || n < 1) throw Error("Snapshot ID contains an invalid number.");
+      max = Math.max(max, n);
+    }
+    const marker = key && r.getCellValue(key);
+    if (!marker || !marker.startsWith(week + "|")) continue;
+    const [, pos, size, hash] = marker.split("|");
+    const i = Number(pos), total = Number(size);
+    if (!n || !hash || !Number.isSafeInteger(total) || !Number.isSafeInteger(i) ||
+        i < 1 || i > total || saved.has(i) || (snapshot !== null &&
+        (snapshot !== n || expected !== total || fingerprint !== hash)))
+      throw Error("Inconsistent snapshot markers for " + week);
+    snapshot = n; expected = total; fingerprint = hash; saved.add(i);
+  }
+  if (expected !== null && saved.size === expected) {
+    console.log("Snapshot " + snapshot + " already completed for " + week);
+    return;
+  }
+  snapshot ??= max + 1;
+  if (!Number.isSafeInteger(snapshot)) throw Error("Snapshot ID exceeds the safe integer range.");
+
+  const columns = C.gridColumns === null ? src.fields : C.gridColumns.map(n => src.getField(n));
+  const names = new Map(columns.map(f => [f.name.trim().toLowerCase(), f]));
+  const totals = new Map();
+  const labels = new Map();
+  const source = await src.selectRecordsAsync({fields: [...new Set([dep, ...checks])]});
+  for (const record of source.records) {
+    const departments = departmentsFor(record, dep);
+    for (const [k, label] of departments) labels.set(k, label);
+    const problems = new Map();
+    for (const f of checks) {
+      let text;
+      try { text = validationText(record.getCellValue(f)); }
+      catch { text = "Unable to read validation field " + f.name; }
+      for (const raw of text.split("\n")) {
+        const original = raw.trim();
+        if (!original) continue;
+        const line = original.replace(/^⚠[\uFE0E\uFE0F\s]*/u, "");
+        const match = /^\[(.*?)\](?=\s|$)/u.exec(line);
+        const tag = match?.[1].trim() ?? "";
+        const column = names.get(tag.toLowerCase());
+        const name = column?.name ?? (tag || "Row issue");
+        const message = tag ? line.slice(match[0].length).trim() || "(no message supplied)" : line || original;
+        problems.set(JSON.stringify([column?.id ?? "", tag.toLowerCase(), message]), {name, message});
+      }
+    }
+    for (const depKey of departments.keys()) {
+      for (const [problemKey, problem] of problems) {
+        const k = JSON.stringify([depKey, problemKey]);
+        const row = totals.get(k) ?? {depKey, ...problem, rows: 0};
+        row.rows++;
+        totals.set(k, row);
+      }
+    }
+  }
+  const report = [...totals.keys()].sort().map(k => {
+    const row = totals.get(k);
+    return {...row, label: labels.get(row.depKey)};
+  });
+  if (!report.length) {
+    if (saved.size) throw Error("The current report differs from the partial snapshot " + snapshot);
+    console.log("No issues. No report records created.");
+    return;
+  }
+  // Detect changes before resuming a partially written snapshot.
+  let hash = 2166136261;
+  const data = JSON.stringify([outputs.map(f => f.id), report]);
+  for (let i = 0; i < data.length; i++) hash = Math.imul(hash ^ data.charCodeAt(i), 16777619);
+  const stamp = (hash >>> 0).toString(16);
+  if (expected !== null && (expected !== report.length || fingerprint !== stamp))
+    throw Error("Source data or mappings changed since the partial save. Review snapshot " + snapshot);
+
+  const records = [];
+  for (const [index, row] of report.entries()) {
+    if (saved.has(index + 1)) continue;
+    const fields = {[id.id]: snapshot, [count.id]: row.rows};
+    if (row.label !== null) fields[dept.id] = row.label;
+    fields[field.id] = row.name;
+    fields[issue.id] = row.message;
+    if (key) fields[key.id] = [week, index + 1, report.length, stamp].join("|");
+    records.push({fields});
+  }
+  for (let i = 0; i < records.length; i += 50)
+    await dst.createRecordsAsync(records.slice(i, i + 50));
+  console.log("Snapshot " + snapshot + " completed. Report rows: " + report.length);
+}
+await main();
