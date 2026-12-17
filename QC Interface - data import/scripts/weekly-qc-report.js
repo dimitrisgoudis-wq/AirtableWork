@@ -2,14 +2,14 @@
 // Map names or IDs here. The automation cannot read the interface's settings.
 const C = {
   source: "Cost Items",
-  department: "Department",
+  department: "Department", // Lookup or label field on the source table.
   // Optional source view whose filters match the records shown in the grid.
   sourceView: "",
   // Set true to compare live counts without saving a snapshot.
   previewOnly: false,
   validations: ["YOUR VALIDATION 1", "YOUR VALIDATION 2", "YOUR VALIDATION 3"],
   destination: "YOUR REPORT TABLE",
-  outDepartment: "Department",
+  outDepartment: "Department", // Text or single-select field on the report table.
   outField: "Field with issue",
   outIssue: "Issue",
   outCount: "Number of rows with problem",
@@ -32,18 +32,54 @@ function validationText(value) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-function lookupTarget(source, lookup) {
-  const options = lookup.options;
-  if (options?.result?.type === "multipleRecordLinks" && options.result.options?.linkedTableId)
-    return base.getTable(options.result.options.linkedTableId);
-  if (!options?.recordLinkFieldId || !options.fieldIdInLinkedTable) return null;
-  const via = source.getField(options.recordLinkFieldId);
-  const intermediate = base.getTable(via.options.linkedTableId);
-  const foreign = intermediate.getField(options.fieldIdInLinkedTable);
-  return foreign.type === "multipleRecordLinks" ? base.getTable(foreign.options.linkedTableId) : null;
+// Read each lookup member separately so a source row can belong to several departments.
+function lookupDepartments(record, field) {
+  let members = [];
+  function collect(value) {
+    if (value == null || value === "") return;
+    if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (typeof value === "object" && "value" in value) {
+      collect(value.value);
+    } else {
+      const label = typeof value === "object" ? value.name || value.filename : String(value);
+      members.push(typeof label === "string" && !/^rec[a-zA-Z0-9]{14}$/.test(label) ? label : null);
+    }
+  }
+  collect(record.getCellValue(field));
+  if (members.includes(null)) {
+    const display = record.getCellValueAsString(field).trim();
+    // Only use formatted text when each displayed name can be assigned to a lookup member.
+    // A single name can contain commas. Airtable can quote such names in a list.
+    const names = [];
+    if (members.length === 1 && !display.startsWith('"')) names.push(display);
+    else {
+      const item = /\s*(?:"((?:[^"]|"")*)"|([^",]*?))\s*(,|$)/gy;
+      while (true) {
+        const match = item.exec(display);
+        if (!match) {
+          names.length = 0;
+          break;
+        }
+        names.push(match[1] === undefined ? match[2].trim() : match[1].replace(/""/g, '"'));
+        if (!match[3]) break;
+      }
+    }
+    const readable = names.length === members.length && names.every((name, i) =>
+      name.trim() && !/\brec[a-zA-Z0-9]{14}\b/.test(name) && name !== "[object Object]" &&
+      (members[i] === null || members[i] === name));
+    if (!readable) throw Error('Cannot read separate Department names from source lookup "' + field.name +
+      '" on source record ' + record.id + '. Map department to a source field that displays the department names.');
+    members = names;
+  }
+  const values = new Map();
+  for (const label of members) if (label.trim()) values.set("value:" + label, label);
+  if (!values.size) values.set("empty", null);
+  return values;
 }
 
-function departmentsFor(record, field, resolveId) {
+function departmentsFor(record, field) {
+  if (field.type === "multipleLookupValues") return lookupDepartments(record, field);
   const values = new Map();
   function add(value, display) {
     if (value == null || value === "") return;
@@ -51,14 +87,6 @@ function departmentsFor(record, field, resolveId) {
       for (const item of value) add(item);
     } else if (typeof value === "object" && "value" in value) {
       add(value.value);
-    } else if (field.type === "multipleLookupValues") {
-      const ref = typeof value === "object" ? value.id : value;
-      const name = typeof value === "object" && (value.name || value.filename);
-      let label;
-      if (typeof name === "string" && name && name !== ref) label = name;
-      else if (typeof ref === "string" && /^rec[a-zA-Z0-9]{14}$/.test(ref)) label = resolveId(ref);
-      else label = typeof value === "object" ? record.getCellValueAsString(field) : String(value);
-      if (label?.trim()) values.set("value:" + label, label);
     } else if (typeof value === "object" && "id" in value) {
       values.set("id:" + value.id, String(value.name || value.filename || value.id));
     } else {
@@ -73,7 +101,7 @@ function departmentsFor(record, field, resolveId) {
 }
 
 async function main() {
-  console.log("[QC mapping v3] " + (CHECK_MAPPINGS_ONLY ? "Mapping check only" : "Weekly snapshot"));
+  console.log("[QC mapping v4] " + (CHECK_MAPPINGS_ONLY ? "Mapping check only" : "Weekly snapshot"));
   const src = base.getTable(C.source);
   const dst = base.getTable(C.destination);
   console.log('[QC mapping] Source table "' + src.name + '"; destination table "' + dst.name + '".');
@@ -161,7 +189,6 @@ async function main() {
   const labels = new Map();
   const scope = C.sourceView ? src.getView(C.sourceView) : src;
   const source = await scope.selectRecordsAsync({fields: [...new Set([dep, ...checks])]});
-  let departmentNames;
   let affected = 0;
   for (const record of source.records) {
     const problems = new Map();
@@ -183,24 +210,7 @@ async function main() {
     }
     if (!problems.size) continue;
     affected++;
-    const needed = new Set();
-    function resolveId(id) {
-      const name = departmentNames?.get(id);
-      if (!name?.trim()) needed.add(id);
-      return name;
-    }
-    let departments = departmentsFor(record, dep, resolveId);
-    if (needed.size && !departmentNames) {
-      const target = lookupTarget(src, dep);
-      if (!target) throw Error('Cannot identify the linked Department table for lookup "' + dep.name + '". Check its looked-up field.');
-      const primary = target.primaryField ?? target.fields[0];
-      const result = await target.selectRecordsAsync({fields: [primary]});
-      departmentNames = new Map(result.records.map(r => [r.id, r.getCellValueAsString(primary)]));
-      needed.clear();
-      departments = departmentsFor(record, dep, resolveId);
-    }
-    if (needed.size) throw Error('Cannot read the linked Department name for source record ' + record.id +
-      '. Check access to the linked record and its primary field. No new report rows were written.');
+    const departments = departmentsFor(record, dep);
     for (const [k, label] of departments) labels.set(k, label);
     for (const depKey of departments.keys()) {
       for (const [problemKey, problem] of problems) {
