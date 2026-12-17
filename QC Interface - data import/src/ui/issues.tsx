@@ -35,7 +35,7 @@ export function Diagnostics({issues, records, source, destination, groupField, v
   const groups = useMemo(() => open && values && !missingNames ? groupedIssueReport(affected, issues.byId, values) : [],
     [open, affected, issues.byId, values, missingNames]);
   return (
-    issues.count > 0 && (
+    (issues.count > 0 || issues.formulaFailures.size > 0) && (
       <details className="qc-diagnostics" onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary aria-label="Validation diagnostics">⚠</summary>
         <div className="qc-panel">
@@ -62,6 +62,14 @@ export function Diagnostics({issues, records, source, destination, groupField, v
               <strong>Validation issues across all rows</strong>
               <IssueCounts summary={issues.summary} />
             </>
+          )}
+          {issues.formulaFailures.size > 0 && (
+            <details>
+              <summary>Validation formula errors across all rows</summary>
+              <ul>{[...issues.formulaFailures].map(([field, count]) => (
+                <li key={field}>{field} · {count} {count === 1 ? 'row' : 'rows'}</li>
+              ))}</ul>
+            </details>
           )}
           {issues.diagnostics.size > 0 && (
             <details>

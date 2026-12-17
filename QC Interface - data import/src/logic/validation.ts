@@ -6,6 +6,7 @@ export type Message = {text: string; sources: string[]};
 export type Problem = {tag: string; source: string};
 type IssueLabel = {field: string; message: string};
 export type Validation = {
+  failedFields: string[];
   issueLabels: Map<string, IssueLabel>;
   cellIssues: Map<string, string[]>;
   rowIssues: string[];
@@ -17,6 +18,7 @@ export type Validation = {
 function validationText(value: unknown): string {
   if (value == null) return '';
   if (Array.isArray(value)) return value.map(validationText).join('\n');
+  if (typeof value === 'object' && 'error' in value) return '#ERROR!';
   if (typeof value === 'object' && 'value' in value) return validationText(value.value);
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
@@ -26,7 +28,7 @@ function read(record: Reader, field: NamedField) {
   try {
     return validationText(record.getCellValue(field.id));
   } catch {
-    return 'Unable to read validation field ' + field.name;
+    return '#ERROR!';
   }
 }
 
@@ -34,12 +36,17 @@ function parseValues(values: string[], fields: NamedField[], columns: Map<string
   const details = new Map<string, Message[]>();
   const issueLabels = new Map<string, IssueLabel>();
   const problems: Problem[] = [];
+  const failedFields = new Set<string>();
   const unmatchedTags = new Set<string>();
   for (const [index, value] of values.entries()) {
     const source = fields[index].name;
     for (const raw of value.split('\n')) {
       const original = raw.trim();
       if (!original) continue;
+      if (original === '#ERROR!' || /^\{\s*"error"\s*:\s*"#ERROR!"\s*\}$/.test(original)) {
+        failedFields.add(source);
+        continue;
+      }
       const line = original.replace(/^⚠[\uFE0E\uFE0F\s]*/u, '');
       const match = /^\[(.*?)\](?=\s|$)/u.exec(line);
       const tag = match?.[1].trim() ?? '';
@@ -73,6 +80,7 @@ function parseValues(values: string[], fields: NamedField[], columns: Map<string
         messages.map((m) => m.text),
       );
   return {
+    failedFields: [...failedFields],
     issueLabels,
     cellIssues,
     rowIssues: (details.get('') ?? []).map((m) => m.text),
@@ -136,6 +144,7 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
     const byId = new Map<string, Validation>();
     const diagnostics = new Map<string, {tag: string; rows: number; sources: Map<string, number>}>();
     const summary = new Map<string, IssueLabel & {rows: number}>();
+    const formulaFailures = new Map<string, number>();
     let count = 0;
     for (const record of records) {
       const values = fields.map((f) => read(record, f));
@@ -148,6 +157,7 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
       byId.set(record.id, entry.result);
       if (entry.result.details.size) count++;
       addIssues(summary, entry.result);
+      for (const field of entry.result.failedFields) formulaFailures.set(field, (formulaFailures.get(field) ?? 0) + 1);
       for (const tag of entry.result.unmatchedTags) {
         const group = diagnostics.get(tag) ?? {tag, rows: 0, sources: new Map<string, number>()};
         group.rows++;
@@ -160,6 +170,7 @@ export function validationCache(fields: NamedField[], columns: NamedField[]) {
     return {
       byId,
       diagnostics,
+      formulaFailures,
       count,
       summary: sortedIssues(summary),
     };

@@ -69,6 +69,7 @@ function read(index, id) {
     {linkedRecordId: 'a', value: 'rec00000000000001'}, {linkedRecordId: 'b', value: {id: 'rec00000000000002', name: 'North'}},
     {linkedRecordId: 'c', value: index % 200 === 0 ? 'West' : 'North'},
   ];
+  if (id === 'v1' && index === 1) return {error: '#ERROR!'};
   if (fixture.manyIssues && id === 'v1' && index === 0)
     return Array.from({length: 55}, (_, i) => '[Field 1] Missing ' + i).join('\n');
   if (id === 'v1')

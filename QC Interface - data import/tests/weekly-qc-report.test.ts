@@ -55,7 +55,7 @@ it('writes the same five values per record as the unfiltered grouped interface r
       'Check 1': [{value: '[Actual Cost] Missing'}, {value: '[hidden] Mismatch'}],
       'Check 2': 'Rollup only'},
     {Department: [north], 'Check 0': '[Actual Cost] Missing', 'Check 1': {value: '[Unmapped]'}, 'Check 2': '⚠'},
-    {'Check 2': '[Row issue] Example\nExample', 'Check 0': '[Actual Cost] Missing'},
+    {Department: [south], 'Check 2': '[Row issue] Example\nExample', 'Check 0': '[Actual Cost] Missing'},
   ];
   const {run, records, history, src} = fixture(rows, [{'Snapshot ID': 8}]);
   await run();
@@ -75,7 +75,7 @@ it('skips an issue-free table and resumes a partial weekly snapshot without dupl
   const empty = fixture([{Department: 'North'}]);
   await empty.run();
   expect(empty.history).toEqual([]);
-  const partial = fixture(Array.from({length: 55}, (_, i) => ({'Check 2': 'Problem ' + i})));
+  const partial = fixture(Array.from({length: 55}, (_, i) => ({Department: 'Finance', 'Check 2': 'Problem ' + i})));
   partial.dst.createRecordsAsync.mockImplementationOnce(async batch => {
     partial.history.push(...batch.map(r => r.fields));
   }).mockRejectedValueOnce(new Error('interrupted'));
@@ -106,7 +106,7 @@ it('logs the mapped schema and exits before reading records in mapping-check mod
   const {src, dst, run, log} = fixture([{'Check 0': 'private cell value'}]);
   const historyRead = vi.spyOn(dst, 'selectRecordsAsync');
   await run(false, true);
-  expect(log).toHaveBeenCalledWith('[QC mapping v4] Mapping check only');
+  expect(log).toHaveBeenCalledWith('[QC mapping v5] Mapping check only');
   expect(log).toHaveBeenCalledWith(expect.stringContaining('validation 3 → "Check 2"; actual=rollup'));
   expect(log).toHaveBeenCalledWith(expect.stringContaining('outCount → "Number of rows with problem"; actual=number'));
   expect(src.selectRecordsAsync).not.toHaveBeenCalled();
@@ -121,17 +121,15 @@ function useSelectDepartment(dst: ReturnType<typeof fixture>['dst']) {
   } : getField(name);
 }
 
-it('checks a single-select mapping and saves the destination choice ID or a blank', async () => {
+it('checks a single-select mapping and saves the destination choice ID by name', async () => {
   const {dst, run, history, request} = fixture([
     {Department: {id: 'source-finance', name: 'Finance'}, 'Check 0': 'Missing'},
-    {'Check 0': 'Missing'},
   ]);
   useSelectDepartment(dst);
   await run(false, true);
   expect(history).toHaveLength(0);
   await run();
-  expect(history).toHaveLength(2);
-  expect(history.map(r => r.Department)).toEqual(expect.arrayContaining([{id: 'dest-finance'}, undefined]));
+  expect(history.map(r => r.Department)).toEqual([{id: 'dest-finance'}]);
   expect(request).not.toHaveBeenCalled();
 });
 
@@ -178,19 +176,19 @@ it('matches Save counts by displayed lookup name across ID, link, and wrapped va
     {Department: [{linkedRecordId: 'intermediate', value: [{id: aliasId}]}], 'Check 2': problem},
     {Department: [], 'Check 1': problem},
     {Department: [southId]},
-  ], ['"Finance, Europe", "Finance, Europe", Sales', 'Finance, Europe', '', 'Sales']);
+  ], ['"Finance, Europe", "Finance, Europe", Sales', 'Finance, Europe', 'Legal', 'Sales']);
   await fix.run();
   expect(fix.getTable.mock.calls.flat()).toEqual(['Cost Items', 'YOUR REPORT TABLE']);
   expect(fix.log).toHaveBeenCalledWith('[QC counts] Cost Items | Source rows: 4 | Distinct rows with issues: 3 | Grouped report rows: 3');
   const interfaceRecords = [
     {Department: [{value: [{id: northId, name: 'Finance, Europe'}, {id: aliasId, name: 'Finance, Europe'}]}, {value: southId}], 'Check 0': problem, 'Check 1': problem},
-    {Department: [{value: 'Finance, Europe'}], 'Check 2': problem}, {'Check 1': problem}, {},
+    {Department: [{value: 'Finance, Europe'}], 'Check 2': problem}, {Department: ['Legal'], 'Check 1': problem}, {},
   ].map(record);
   const issues = validationCache(checks, [cost])(interfaceRecords);
   const values = indexFieldValues(interfaceRecords, dep.id, [], labels);
   const groups = groupedIssueReport(interfaceRecords, issues.byId, values);
   const expected = groups.map(g => [g.key === 'empty' ? undefined : g.label, g.summary[0].rows]);
-  expect(expected).toEqual(expect.arrayContaining([[undefined, 1], ['Finance, Europe', 2], ['Sales', 1]]));
+  expect(expected).toEqual(expect.arrayContaining([['Legal', 1], ['Finance, Europe', 2], ['Sales', 1]]));
   expect(fix.history.map(r => [r.Department, r['Number of rows with problem']])).toEqual(expect.arrayContaining(expected));
   expect(fix.history).toHaveLength(3);
 
@@ -205,7 +203,8 @@ it('matches Save counts by displayed lookup name across ID, link, and wrapped va
 it('stops before creating a snapshot if an affected lookup record has no accessible name', async () => {
   const fix = lookupFixture([{Department: [northId], 'Check 0': 'Missing'},
     {Department: ['rec00000000000999'], 'Check 1': 'Missing'}], ['Finance', 'rec00000000000999']);
-  await expect(fix.run()).rejects.toThrow('Cannot read separate Department names from source lookup');
+  await expect(fix.run()).rejects.toThrow('Issue rows with blank or unreadable Department: 1');
+  expect(fix.log).toHaveBeenCalledWith(expect.stringContaining('source record rec1'));
   expect(fix.dst.createRecordsAsync).not.toHaveBeenCalled();
   expect(fix.request).not.toHaveBeenCalled();
 });
@@ -221,7 +220,39 @@ it('saves a source lookup label to an existing single-select choice using only t
 it('rejects ambiguous or incomplete multi-value displays before writing any rows', async () => {
   for (const display of ['Finance, Europe, Sales', 'Finance, Sales, "unfinished']) {
     const fix = lookupFixture([{Department: [northId, southId], 'Check 0': 'Missing'}], [display]);
-    await expect(fix.run()).rejects.toThrow('source lookup "Department" on source record rec0');
+    await expect(fix.run()).rejects.toThrow('blank or unreadable Department');
+    expect(fix.log).toHaveBeenCalledWith(expect.stringContaining('source record rec0'));
     expect(fix.history).toHaveLength(0);
   }
+});
+
+it('reports failed validation cells separately and agrees with Save on the remaining issues', async () => {
+  const err = {error: '#ERROR!'};
+  const rows = [
+    {Department: ['Finance'], 'Check 0': err, 'Check 1': [{value: err}, '[Actual Cost] Missing', {value: err}]},
+    {Department: [], 'Check 0': '#ERROR!', 'Check 2': '{"error":"#ERROR!"}'},
+    {Department: ['Finance'], 'Check 2': '[Actual Cost] Missing'},
+  ];
+  const fix = lookupFixture(rows, ['Finance', '', 'Finance']);
+  await fix.run();
+  const issues = validationCache(checks, [cost])(fix.records);
+  const groups = groupedIssueReport(fix.records, issues.byId, indexFieldValues(fix.records, dep.id, []));
+  expect(issues.formulaFailures).toEqual(new Map([['Check 0', 2], ['Check 1', 1], ['Check 2', 1]]));
+  expect(groups[0].summary).toEqual([{field: 'Actual Cost', message: 'Missing', rows: 2}]);
+  expect(fix.history).toEqual([{Department: 'Finance', 'Field with issue': 'Actual Cost', Issue: 'Missing',
+    'Number of rows with problem': 2, 'Snapshot ID': 1}]);
+  expect(fix.log).toHaveBeenCalledWith('[QC formula] Check 0 | Source rows with evaluation errors: 2 | Example record IDs: rec0, rec1');
+  expect(fix.log).toHaveBeenCalledWith('[QC formula] Check 1 | Source rows with evaluation errors: 1 | Example record IDs: rec0');
+});
+
+it('previews unresolved Department rows and prevents partial writes when a source lookup is truly blank', async () => {
+  const fix = lookupFixture([{Department: [], 'Check 0': 'Missing'}, {Department: [], 'Check 0': 'Missing'}],
+    ['Finance', '']);
+  await fix.run(false, false, '', true);
+  expect(indexFieldValues(fix.records, dep.id, [], new Map()).byRecord.get('rec0')).toEqual(new Set(['value:Finance']));
+  expect(fix.log).toHaveBeenCalledWith('[QC preview] Grouped report rows per Department: {"Finance":1}');
+  expect(fix.log).toHaveBeenCalledWith(expect.stringContaining('Department / rec1'));
+  await expect(fix.run()).rejects.toThrow('No new snapshot rows were written');
+  expect(fix.dst.createRecordsAsync).not.toHaveBeenCalled();
+  expect(fix.request).not.toHaveBeenCalled();
 });

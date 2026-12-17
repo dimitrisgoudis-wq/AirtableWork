@@ -28,8 +28,14 @@ const CHECK_MAPPINGS_ONLY = false;
 function validationText(value) {
   if (value == null) return "";
   if (Array.isArray(value)) return value.map(validationText).join("\n");
+  if (typeof value === "object" && "error" in value) return "#ERROR!";
   if (typeof value === "object" && "value" in value) return validationText(value.value);
   return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function isDepartmentName(label) {
+  return typeof label === "string" && label.trim() && !/\brec[a-zA-Z0-9]{14}\b/.test(label) &&
+    label.trim() !== "#ERROR!" && label !== "[object Object]";
 }
 
 // Read each lookup member separately so a source row can belong to several departments.
@@ -39,19 +45,29 @@ function lookupDepartments(record, field) {
     if (value == null || value === "") return;
     if (Array.isArray(value)) {
       value.forEach(collect);
+    } else if (typeof value === "object" && "error" in value) {
+      throw Error("Department lookup returned a computation error");
     } else if (typeof value === "object" && "value" in value) {
       collect(value.value);
     } else {
       const label = typeof value === "object" ? value.name || value.filename : String(value);
-      members.push(typeof label === "string" && !/^rec[a-zA-Z0-9]{14}$/.test(label) ? label : null);
+      members.push(isDepartmentName(label) ? label : null);
     }
   }
   collect(record.getCellValue(field));
-  if (members.includes(null)) {
+  if (!members.length || members.includes(null)) {
     const display = record.getCellValueAsString(field).trim();
     // Only use formatted text when each displayed name can be assigned to a lookup member.
     // A single name can contain commas. Airtable can quote such names in a list.
     const names = [];
+    if (!members.length) {
+      // Without a member count, a comma could belong to one name or separate two names.
+      const quoted = /^"((?:[^"]|"")*)"$/.exec(display);
+      const label = quoted ? quoted[1].replace(/""/g, '"') : display;
+      if ((!quoted && /[",]/.test(display)) || !isDepartmentName(label))
+        throw Error("Department lookup is empty or has no unambiguous display name");
+      return new Map([["value:" + label, label]]);
+    }
     if (members.length === 1 && !display.startsWith('"')) names.push(display);
     else {
       const item = /\s*(?:"((?:[^"]|"")*)"|([^",]*?))\s*(,|$)/gy;
@@ -66,15 +82,13 @@ function lookupDepartments(record, field) {
       }
     }
     const readable = names.length === members.length && names.every((name, i) =>
-      name.trim() && !/\brec[a-zA-Z0-9]{14}\b/.test(name) && name !== "[object Object]" &&
-      (members[i] === null || members[i] === name));
+      isDepartmentName(name) && (members[i] === null || members[i] === name));
     if (!readable) throw Error('Cannot read separate Department names from source lookup "' + field.name +
       '" on source record ' + record.id + '. Map department to a source field that displays the department names.');
     members = names;
   }
   const values = new Map();
   for (const label of members) if (label.trim()) values.set("value:" + label, label);
-  if (!values.size) values.set("empty", null);
   return values;
 }
 
@@ -96,12 +110,11 @@ function departmentsFor(record, field) {
   }
   const raw = record.getCellValue(field);
   add(raw, raw != null && typeof raw !== "object" ? record.getCellValueAsString(field) : undefined);
-  if (!values.size) values.set("empty", null);
   return values;
 }
 
 async function main() {
-  console.log("[QC mapping v4] " + (CHECK_MAPPINGS_ONLY ? "Mapping check only" : "Weekly snapshot"));
+  console.log("[QC mapping v5] " + (CHECK_MAPPINGS_ONLY ? "Mapping check only" : "Weekly snapshot"));
   const src = base.getTable(C.source);
   const dst = base.getTable(C.destination);
   console.log('[QC mapping] Source table "' + src.name + '"; destination table "' + dst.name + '".');
@@ -189,16 +202,23 @@ async function main() {
   const labels = new Map();
   const scope = C.sourceView ? src.getView(C.sourceView) : src;
   const source = await scope.selectRecordsAsync({fields: [...new Set([dep, ...checks])]});
+  const formulaFailures = new Map();
+  let missingDepartments = 0;
   let affected = 0;
   for (const record of source.records) {
     const problems = new Map();
     for (const f of checks) {
       let text;
       try { text = validationText(record.getCellValue(f)); }
-      catch { text = "Unable to read validation field " + f.name; }
+      catch { text = "#ERROR!"; }
+      let formulaFailed = false;
       for (const raw of text.split("\n")) {
         const original = raw.trim();
         if (!original) continue;
+        if (original === "#ERROR!" || /^\{\s*"error"\s*:\s*"#ERROR!"\s*\}$/.test(original)) {
+          formulaFailed = true;
+          continue;
+        }
         const line = original.replace(/^⚠[\uFE0E\uFE0F\s]*/u, "");
         const match = /^\[(.*?)\](?=\s|$)/u.exec(line);
         const tag = match?.[1].trim() ?? "";
@@ -207,10 +227,26 @@ async function main() {
         const message = tag ? line.slice(match[0].length).trim() || "(no message supplied)" : line || original;
         problems.set(JSON.stringify([column?.id ?? "", tag.toLowerCase(), message]), {name, message});
       }
+      if (formulaFailed) {
+        const failure = formulaFailures.get(f.name) ?? {count: 0, examples: []};
+        failure.count++;
+        if (failure.examples.length < 5) failure.examples.push(record.id);
+        formulaFailures.set(f.name, failure);
+      }
     }
     if (!problems.size) continue;
     affected++;
-    const departments = departmentsFor(record, dep);
+    let departments;
+    try {
+      departments = departmentsFor(record, dep);
+      if (!departments.size || [...departments.values()].some(label => !isDepartmentName(label)))
+        throw Error("Department is blank or unreadable");
+    } catch (error) {
+      missingDepartments++;
+      if (missingDepartments <= 5) console.log("[QC Department] " + src.name + " / " + dep.name +
+        " / " + record.id + ": " + error.message);
+      continue;
+    }
     for (const [k, label] of departments) labels.set(k, label);
     for (const depKey of departments.keys()) {
       for (const [problemKey, problem] of problems) {
@@ -227,13 +263,26 @@ async function main() {
   });
   console.log("[QC counts] " + scope.name + " | Source rows: " + source.records.length +
     " | Distinct rows with issues: " + affected + " | Grouped report rows: " + report.length);
+  for (const [fieldName, failure] of formulaFailures) {
+    console.log("[QC formula] " + fieldName + " | Source rows with evaluation errors: " + failure.count +
+      " | Example record IDs: " + failure.examples.join(", "));
+  }
+  if (missingDepartments) {
+    const message = "Issue rows with blank or unreadable " + dep.name + ": " + missingDepartments +
+      ". Check the source record IDs in [QC Department]. Grouped counts exclude these rows.";
+    console.log("[QC Department] " + message);
+    if (!C.previewOnly) throw Error(message + " No new snapshot rows were written.");
+  }
   if (C.previewOnly) {
+    const groupCounts = new Map();
+    for (const row of report) groupCounts.set(row.label, (groupCounts.get(row.label) ?? 0) + 1);
+    console.log("[QC preview] Grouped report rows per Department: " + JSON.stringify(Object.fromEntries(groupCounts)));
     console.log("Preview complete. No snapshot saved.");
     return;
   }
   if (!report.length) {
     if (saved.size) throw Error("The current report differs from the partial snapshot " + snapshot);
-    console.log("No issues. No report records created.");
+    console.log("No validation messages to save. No report records created.");
     return;
   }
   // Detect changes before resuming a partially written snapshot.

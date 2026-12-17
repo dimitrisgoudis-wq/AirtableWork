@@ -89,6 +89,8 @@ try {
   await tip.waitFor({state: 'detached'});
   await page.getByLabel('Validation diagnostics').click();
   assert(await button('Save').isDisabled());
+  await page.getByText('Validation formula errors across all rows').click();
+  await visible(page.getByText('Cost validation · 1 row', {exact: true}));
   await visible(page.getByText('Field 1 – Missing cost – 1 row', {exact: true}));
   await visible(page.getByText('Field 4 – Check amount – 20 rows', {exact: true}));
   await visible(page.getByText('Unmapped – Follow up – 1 row', {exact: true}));

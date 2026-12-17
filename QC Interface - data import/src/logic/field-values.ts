@@ -56,6 +56,16 @@ export function indexFieldValues(
     }
     const raw = record.getCellValue(field);
     add(raw, raw != null && typeof raw !== 'object' ? record.getCellValueAsString(field) : undefined);
+    if (lookupNames && !keys.size && !unresolved.has(record.id)) {
+      const display = record.getCellValueAsString(field).trim();
+      if (display) {
+        const quoted = /^"((?:[^"]|"")*)"$/.exec(display);
+        const label = quoted ? quoted[1].replace(/""/g, '"') : display;
+        if ((!quoted && /[",]/.test(display)) || !label.trim() || /\brec[a-zA-Z0-9]{14}\b/.test(label) ||
+            label === '#ERROR!' || label === '[object Object]') unresolved.add(record.id);
+        else add(label);
+      }
+    }
     if (!keys.size && !unresolved.has(record.id)) {
       labels.set('empty', '(Empty)');
       keys.add('empty');
