@@ -28,8 +28,12 @@ export function Diagnostics({issues, records, source, destination, groupField, v
   values?: FieldValues;
 }) {
   const [open, setOpen] = useState(false);
-  const groups = useMemo(() => open && values ? groupedIssueReport(records, issues.byId, values) : [],
+  const unresolved = values?.unresolved;
+  const affected = useMemo(() => open && values ? records.filter(r => issues.byId.get(r.id)?.issueLabels.size) : [],
     [open, records, issues.byId, values]);
+  const missingNames = unresolved && affected.some(r => unresolved.has(r.id));
+  const groups = useMemo(() => open && values && !missingNames ? groupedIssueReport(affected, issues.byId, values) : [],
+    [open, affected, issues.byId, values, missingNames]);
   return (
     issues.count > 0 && (
       <details className="qc-diagnostics" onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -39,9 +43,12 @@ export function Diagnostics({issues, records, source, destination, groupField, v
             key={[source.id, groupField?.id, ...Object.values(destination).map((model) => model?.id)].join('/')}
             source={source} groupField={groupField} destination={destination} groups={groups} open={open}
           />
-          {values ? (
+          {missingNames ? (
+            <p role="alert">Cannot read a linked {groupField?.name} name for a row with issues. Check access to the linked record and its primary field before saving.</p>
+          ) : values ? (
             <>
               <strong>Validation issues by {groupField?.name}</strong>
+              <p>{records.length.toLocaleString()} source rows · {affected.length.toLocaleString()} rows with issues · {groups.reduce((n, group) => n + group.summary.length, 0).toLocaleString()} report rows</p>
               {groups.map((group) => (
                 <section key={group.key} className="qc-report-group">
                   <h3>{group.label} · {group.rows.toLocaleString()} {group.rows === 1 ? 'row' : 'rows'} with issues</h3>

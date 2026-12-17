@@ -113,6 +113,11 @@ try {
   assert.equal(await page.evaluate(() => fixture.loaded), 54);
   await page.getByLabel('Validation diagnostics').click();
   await visible(page.getByText('Validation issues by Region'));
+  await visible(page.getByText('500 source rows · 20 rows with issues · 5 report rows'));
+  await configure({hideDepartmentName: true});
+  await visible(page.getByRole('alert').filter({hasText: 'Cannot read a linked Region name'}));
+  assert(await button('Save').isDisabled());
+  await configure({hideDepartmentName: false});
   const north = page.locator('.qc-report-group').filter({has: page.getByRole('heading', {name: 'North · 19 rows with issues'})});
   await visible(north.getByText('Field 4 – Check amount – 19 rows', {exact: true}));
   await visible(page.getByRole('heading', {name: 'West · 9 rows with issues'}));

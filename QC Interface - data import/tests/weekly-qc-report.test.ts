@@ -26,19 +26,22 @@ function fixture(rows: Values[], history: Values[] = []) {
       expect(batch.length).toBeLessThanOrEqual(50);
       history.push(...batch.map(r => r.fields));
     })};
+  const extraTables = new Map<string, unknown>();
   const configured = script.replace('"YOUR VALIDATION 1", "YOUR VALIDATION 2", "YOUR VALIDATION 3"',
     checks.map(f => JSON.stringify(f.name)).join(', ')).replace('gridColumns: null', 'gridColumns: ["Actual Cost"]');
   const log = vi.fn();
   const request = vi.fn(async () => ({ok: true}));
   const secret: Record<string, string> = {};
-  async function run(withMarker = false, mappingsOnly = false) {
-    const mode = configured.replace('CHECK_MAPPINGS_ONLY = false', 'CHECK_MAPPINGS_ONLY = ' + mappingsOnly);
+  async function run(withMarker = false, mappingsOnly = false, sourceView = '', previewOnly = false) {
+    const mode = configured.replace('sourceView: ""', 'sourceView: ' + JSON.stringify(sourceView))
+      .replace('previewOnly: false', 'previewOnly: ' + previewOnly)
+      .replace('CHECK_MAPPINGS_ONLY = false', 'CHECK_MAPPINGS_ONLY = ' + mappingsOnly);
     await new Function('base', 'input', 'console', 'fetch', 'return (async () => {' +
       (withMarker ? mode.replace('runKey: ""', 'runKey: "Snapshot run"') : mode) + '})();')(
-      {id: 'base1', getTable: (n: string) => n === 'Cost Items' ? src : dst},
+      {id: 'base1', getTable: (n: string) => n === 'Cost Items' ? src : n === 'YOUR REPORT TABLE' ? dst : extraTables.get(n)},
       {config: () => ({scheduledAt: '2026-03-03T06:00:00Z'}), secret}, {log}, request);
   }
-  return {records, src, dst, history, run, log, request, secret};
+  return {records, src, dst, history, run, log, request, secret, extraTables};
 }
 
 it('writes the same five values per record as the unfiltered grouped interface report', async () => {
@@ -147,4 +150,68 @@ it('reports missing choices before writing and typecasts them when a secret is p
   });
   expect(batches.map(batch => batch.length)).toEqual([10, 1]);
   expect(batches.flat().every(r => r.fields.Department === 'New department' && r.fields['Snapshot ID'] === 1)).toBe(true);
+});
+
+const northId = 'rec00000000000001', aliasId = 'rec00000000000002', southId = 'rec00000000000003';
+const labels = new Map([[northId, 'Finance, Europe'], [aliasId, 'Finance, Europe'], [southId, 'Sales']]);
+
+function lookupFixture(rows: Values[]) {
+  const fix = fixture(rows);
+  const primary = field('Department name');
+  const target = {fields: [primary], selectRecordsAsync: vi.fn(async () => ({
+    records: [...labels].map(([id, name]) => ({id, getCellValueAsString: () => name})),
+  }))};
+  const sourceField = fix.src.getField;
+  fix.src.getField = n => {
+    if (n === dep.name) return {...dep, type: 'multipleLookupValues', options: {
+      recordLinkFieldId: 'via', fieldIdInLinkedTable: 'departmentLink',
+    }};
+    if (n === 'via') return {...field('via', 'multipleRecordLinks'), options: {linkedTableId: 'middle'}};
+    return sourceField(n);
+  };
+  fix.extraTables.set('middle', {getField: (id: string) => {
+    expect(id).toBe('departmentLink');
+    return {type: 'multipleRecordLinks', options: {linkedTableId: 'departments'}};
+  }});
+  fix.extraTables.set('departments', target);
+  return {...fix, target, primary};
+}
+
+it('matches Save counts by displayed lookup name across ID, link, and wrapped values', async () => {
+  const problem = '[Actual Cost] Missing';
+  const fix = lookupFixture([
+    {Department: [northId, aliasId, southId], 'Check 0': problem, 'Check 1': [{value: problem}]},
+    {Department: [{linkedRecordId: 'intermediate', value: [{id: aliasId}]}], 'Check 2': problem},
+    {Department: [], 'Check 1': problem},
+    {Department: [southId]},
+  ]);
+  await fix.run();
+  expect(fix.target.selectRecordsAsync).toHaveBeenCalledExactlyOnceWith({fields: [fix.primary]});
+  expect(fix.log).toHaveBeenCalledWith('[QC counts] Cost Items | Source rows: 4 | Distinct rows with issues: 3 | Grouped report rows: 3');
+  const interfaceRecords = [
+    {Department: [{value: [{id: northId, name: 'Finance, Europe'}, {id: aliasId, name: 'Finance, Europe'}]}, {value: southId}], 'Check 0': problem, 'Check 1': problem},
+    {Department: [{value: 'Finance, Europe'}], 'Check 2': problem}, {'Check 1': problem}, {},
+  ].map(record);
+  const issues = validationCache(checks, [cost])(interfaceRecords);
+  const values = indexFieldValues(interfaceRecords, dep.id, [], labels);
+  const groups = groupedIssueReport(interfaceRecords, issues.byId, values);
+  const expected = groups.map(g => [g.key === 'empty' ? undefined : g.label, g.summary[0].rows]);
+  expect(expected).toEqual(expect.arrayContaining([[undefined, 1], ['Finance, Europe', 2], ['Sales', 1]]));
+  expect(fix.history.map(r => [r.Department, r['Number of rows with problem']])).toEqual(expect.arrayContaining(expected));
+  expect(fix.history).toHaveLength(3);
+
+  Object.assign(fix.src, {getView: () => ({name: 'Filtered', selectRecordsAsync: async () => ({records: [fix.records[1]]})})});
+  await fix.run(false, false, 'Filtered', true);
+  expect(fix.log).toHaveBeenCalledWith('[QC counts] Filtered | Source rows: 1 | Distinct rows with issues: 1 | Grouped report rows: 1');
+  expect(fix.history).toHaveLength(3);
+  await fix.run(false, false, 'Filtered');
+  expect(fix.history.slice(3)).toEqual([expect.objectContaining({Department: 'Finance, Europe', 'Number of rows with problem': 1, 'Snapshot ID': 2})]);
+});
+
+it('stops before creating a snapshot if an affected lookup record has no accessible name', async () => {
+  const fix = lookupFixture([{Department: [northId], 'Check 0': 'Missing'},
+    {Department: ['rec00000000000999'], 'Check 1': 'Missing'}]);
+  await expect(fix.run()).rejects.toThrow('Cannot read the linked Department name');
+  expect(fix.dst.createRecordsAsync).not.toHaveBeenCalled();
+  expect(fix.request).not.toHaveBeenCalled();
 });

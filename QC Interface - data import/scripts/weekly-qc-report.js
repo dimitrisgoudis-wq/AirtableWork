@@ -3,6 +3,10 @@
 const C = {
   source: "Cost Items",
   department: "Department",
+  // Optional source view whose filters match the records shown in the grid.
+  sourceView: "",
+  // Set true to compare live counts without saving a snapshot.
+  previewOnly: false,
   validations: ["YOUR VALIDATION 1", "YOUR VALIDATION 2", "YOUR VALIDATION 3"],
   destination: "YOUR REPORT TABLE",
   outDepartment: "Department",
@@ -28,7 +32,18 @@ function validationText(value) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-function departmentsFor(record, field) {
+function lookupTarget(source, lookup) {
+  const options = lookup.options;
+  if (options?.result?.type === "multipleRecordLinks" && options.result.options?.linkedTableId)
+    return base.getTable(options.result.options.linkedTableId);
+  if (!options?.recordLinkFieldId || !options.fieldIdInLinkedTable) return null;
+  const via = source.getField(options.recordLinkFieldId);
+  const intermediate = base.getTable(via.options.linkedTableId);
+  const foreign = intermediate.getField(options.fieldIdInLinkedTable);
+  return foreign.type === "multipleRecordLinks" ? base.getTable(foreign.options.linkedTableId) : null;
+}
+
+function departmentsFor(record, field, resolveId) {
   const values = new Map();
   function add(value, display) {
     if (value == null || value === "") return;
@@ -36,6 +51,14 @@ function departmentsFor(record, field) {
       for (const item of value) add(item);
     } else if (typeof value === "object" && "value" in value) {
       add(value.value);
+    } else if (field.type === "multipleLookupValues") {
+      const ref = typeof value === "object" ? value.id : value;
+      const name = typeof value === "object" && (value.name || value.filename);
+      let label;
+      if (typeof name === "string" && name && name !== ref) label = name;
+      else if (typeof ref === "string" && /^rec[a-zA-Z0-9]{14}$/.test(ref)) label = resolveId(ref);
+      else label = typeof value === "object" ? record.getCellValueAsString(field) : String(value);
+      if (label?.trim()) values.set("value:" + label, label);
     } else if (typeof value === "object" && "id" in value) {
       values.set("id:" + value.id, String(value.name || value.filename || value.id));
     } else {
@@ -99,14 +122,14 @@ async function main() {
   }
 
   let week = "";
-  if (key) {
+  if (key && !C.previewOnly) {
     const triggerTime = input.config().scheduledAt;
     const scheduled = new Date(triggerTime);
     if (!triggerTime || !Number.isFinite(scheduled.getTime())) throw Error("Map scheduledAt to the trigger time.");
     scheduled.setUTCDate(scheduled.getUTCDate() - (scheduled.getUTCDay() + 6) % 7);
     week = scheduled.toISOString().slice(0, 10);
   }
-  const history = await dst.selectRecordsAsync({fields: key ? [id, key] : [id]});
+  const history = C.previewOnly ? {records: []} : await dst.selectRecordsAsync({fields: key ? [id, key] : [id]});
   let max = 0, snapshot = null, expected = null, fingerprint = null;
   const saved = new Set();
   for (const r of history.records) {
@@ -136,10 +159,11 @@ async function main() {
   const names = new Map(columns.map(f => [f.name.trim().toLowerCase(), f]));
   const totals = new Map();
   const labels = new Map();
-  const source = await src.selectRecordsAsync({fields: [...new Set([dep, ...checks])]});
+  const scope = C.sourceView ? src.getView(C.sourceView) : src;
+  const source = await scope.selectRecordsAsync({fields: [...new Set([dep, ...checks])]});
+  let departmentNames;
+  let affected = 0;
   for (const record of source.records) {
-    const departments = departmentsFor(record, dep);
-    for (const [k, label] of departments) labels.set(k, label);
     const problems = new Map();
     for (const f of checks) {
       let text;
@@ -157,6 +181,27 @@ async function main() {
         problems.set(JSON.stringify([column?.id ?? "", tag.toLowerCase(), message]), {name, message});
       }
     }
+    if (!problems.size) continue;
+    affected++;
+    const needed = new Set();
+    function resolveId(id) {
+      const name = departmentNames?.get(id);
+      if (!name?.trim()) needed.add(id);
+      return name;
+    }
+    let departments = departmentsFor(record, dep, resolveId);
+    if (needed.size && !departmentNames) {
+      const target = lookupTarget(src, dep);
+      if (!target) throw Error('Cannot identify the linked Department table for lookup "' + dep.name + '". Check its looked-up field.');
+      const primary = target.primaryField ?? target.fields[0];
+      const result = await target.selectRecordsAsync({fields: [primary]});
+      departmentNames = new Map(result.records.map(r => [r.id, r.getCellValueAsString(primary)]));
+      needed.clear();
+      departments = departmentsFor(record, dep, resolveId);
+    }
+    if (needed.size) throw Error('Cannot read the linked Department name for source record ' + record.id +
+      '. Check access to the linked record and its primary field. No new report rows were written.');
+    for (const [k, label] of departments) labels.set(k, label);
     for (const depKey of departments.keys()) {
       for (const [problemKey, problem] of problems) {
         const k = JSON.stringify([depKey, problemKey]);
@@ -170,6 +215,12 @@ async function main() {
     const row = totals.get(k);
     return {...row, label: labels.get(row.depKey)};
   });
+  console.log("[QC counts] " + scope.name + " | Source rows: " + source.records.length +
+    " | Distinct rows with issues: " + affected + " | Grouped report rows: " + report.length);
+  if (C.previewOnly) {
+    console.log("Preview complete. No snapshot saved.");
+    return;
+  }
   if (!report.length) {
     if (saved.size) throw Error("The current report differs from the partial snapshot " + snapshot);
     console.log("No issues. No report records created.");

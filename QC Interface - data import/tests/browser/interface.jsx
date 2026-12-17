@@ -66,7 +66,7 @@ function read(index, id) {
   const key = index + '/' + id;
   if (mutations.has(key)) return mutations.get(key);
   if (id === 'report') return index === 0 ? [] : [
-    {linkedRecordId: 'a', value: 'North'}, {linkedRecordId: 'b', value: 'North'},
+    {linkedRecordId: 'a', value: 'rec00000000000001'}, {linkedRecordId: 'b', value: {id: 'rec00000000000002', name: 'North'}},
     {linkedRecordId: 'c', value: index % 200 === 0 ? 'West' : 'North'},
   ];
   if (fixture.manyIssues && id === 'v1' && index === 0)
@@ -179,7 +179,7 @@ export function useDefineCustomProperties(callback) {
     if (fixture.quick && key === 'quickFilter1') return fields[8];
     if (fixture.quick && key === 'quickFilter2') return fields[10];
     if (fixture.quick && key === 'issueReportGroup')
-      return {id: 'report', name: 'Region', config: {type: 'MULTIPLE_LOOKUP_VALUES', options: {}}};
+      return {id: 'report', name: 'Region', config: {type: 'MULTIPLE_LOOKUP_VALUES', options: {result: {type: 'MULTIPLE_RECORD_LINKS', options: {linkedTableId: 'regions'}}}}};
     if (key === 'rowHeight') return fixture.height;
     if (key.startsWith('col') && (key !== 'col50' || fixture.last)) return fields[Number(key.slice(3)) - 1];
     if (key.startsWith('val')) return sources[Number(key.slice(3)) - 1] ?? null;
@@ -187,7 +187,15 @@ export function useDefineCustomProperties(callback) {
   }
   return {value: callback({}, define), errorState: null};
 }
-export function useRecords(_table, {fields}) {
+const regionPrimary = {id: 'regionName'};
+const regionTable = {getPrimaryFieldIfExists: () => regionPrimary};
+export function useBase() { return {getTableByIdIfExists: id => id === 'regions' ? regionTable : null}; }
+export function useRecords(_table, {fields} = {}) {
+  if (!_table) return null;
+  if (_table === regionTable) {
+    if (fields[0] !== regionPrimary) throw Error('Expected region name');
+    return fixture.hideDepartmentName ? [] : [{id: 'rec00000000000001', getCellValueAsString: () => 'North'}];
+  }
   fixture.loaded = fields.length;
   return records.slice(0, fixture.count);
 }

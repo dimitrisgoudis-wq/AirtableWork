@@ -1,10 +1,12 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   FieldType,
+  type Base,
   type Table,
   type Field,
   type Record as AirtableRecord,
 } from '@airtable/blocks/interface/models';
+import {useBase, useRecords} from '@airtable/blocks/interface/ui';
 import {Search, ListFilter, Layers, ArrowDownUp, Rows3, TriangleAlert, Plus, X} from 'lucide-react';
 import {
   applyFilters,
@@ -271,6 +273,22 @@ function FilterControls({
   );
 }
 
+const noNames = new Map<string, string>();
+
+function linkedLookupTable(base: Base, table: Table, field: Field) {
+  const config = field.config;
+  if (config.type !== FieldType.MULTIPLE_LOOKUP_VALUES) return null;
+  const {result, recordLinkFieldId, fieldIdInLinkedTable} = config.options;
+  if (result?.type === FieldType.MULTIPLE_RECORD_LINKS && result.options?.linkedTableId)
+    return base.getTableByIdIfExists(result.options.linkedTableId);
+  if (!recordLinkFieldId || !fieldIdInLinkedTable) return null;
+  const via = table.getFieldByIdIfExists(recordLinkFieldId)?.config;
+  if (via?.type !== FieldType.MULTIPLE_RECORD_LINKS) return null;
+  const intermediate = base.getTableByIdIfExists(via.options.linkedTableId);
+  const target = intermediate?.getFieldByIdIfExists(fieldIdInLinkedTable)?.config;
+  return target?.type === FieldType.MULTIPLE_RECORD_LINKS ? base.getTableByIdIfExists(target.options.linkedTableId) : null;
+}
+
 export function Workspace({table, columns, defaults, quickFields, reportField, destination, height, records, issues}: Props) {
   const [session] = useState(editSession);
   const [error, setError] = useState('');
@@ -326,10 +344,22 @@ export function Workspace({table, columns, defaults, quickFields, reportField, d
       ),
     [columns],
   );
-  const valueIndexes = useMemo(() => new Map(
+  const base = useBase();
+  const reportIsLookup = reportField?.config.type === FieldType.MULTIPLE_LOOKUP_VALUES;
+  const initialIndexes = useMemo(() => new Map(
     uniqueFields([...quickFields, reportField]).map((f) =>
-      [f.id, indexFieldValues(records, f.id, choices(f))] as const),
-  ), [records, quickFields, reportField]);
+      [f.id, indexFieldValues(records, f.id, choices(f),
+        reportIsLookup && f.id === reportField?.id ? noNames : undefined)] as const),
+  ), [records, quickFields, reportField, reportIsLookup]);
+  const target = reportField && initialIndexes.get(reportField.id)?.unresolved
+    ? linkedLookupTable(base, table, reportField) : null;
+  const primary = target?.getPrimaryFieldIfExists();
+  const linkedRecords = useRecords(primary ? target : null, primary ? {fields: [primary]} : undefined);
+  const valueIndexes = useMemo(() => {
+    if (!linkedRecords || !primary || !reportField) return initialIndexes;
+    const names = new Map(linkedRecords.map(r => [r.id, r.getCellValueAsString(primary)]));
+    return new Map(initialIndexes).set(reportField.id, indexFieldValues(records, reportField.id, [], names));
+  }, [records, initialIndexes, linkedRecords, primary, reportField]);
   const [quickValues, setQuickValues] = useState<Record<string, string>>({});
   const activeQuick = useMemo(() => quickFields.flatMap((field) => {
     const index = valueIndexes.get(field.id)!;
